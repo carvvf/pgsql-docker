@@ -225,8 +225,8 @@ python3 -m unittest discover -s tests -p test_build_inputs.py
 The three build/scan/publish workflows run this check before resolving inputs.
 
 Run the compatibility smoke test. It applies the relevant Ragtime container
-restrictions, runs the real Ragtime bootstrap init flow (vendored as a test
-fixture; see `tests/fixtures/postgres-init`), checks the server version against
+restrictions, runs the real Ragtime bootstrap init flow (vendored as an
+unmodified copy with recorded hashes; see `tests/fixtures/README.md`), checks the server version against
 its upstream image label, confirms `pg_stat_statements` and the builtin locale
 provider, restarts the container, verifies
 persistence, and removes the test resources:

@@ -1,0 +1,3 @@
+392ed5c4473e7c4db99039117f2fd5990aec8eb0657a9173952c9f3fa5b1228f  postgres-init/10-ragtime-bootstrap.sh
+c4cd5c2beae49a960fe182b2f1aa07da8c484b7a4d99b01c63f3d7e5126c35ca  postgres-init/ragtime-grants.sql.inc
+a5c22c23b6008bfdf04a4b6916246d90aa910356b47e99abd162d354a14029a4  postgres-init/ragtime-roles.sql.inc
