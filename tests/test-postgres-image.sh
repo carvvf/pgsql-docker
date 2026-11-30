@@ -135,9 +135,19 @@ healthcheck() {
     gosu postgres psql -qtAX -d "${POSTGRES_DB}" -c 'select 1' >/dev/null 2>&1
 }
 
+# On first initialization the entrypoint serves the same Unix socket from a
+# temporary server, runs the init scripts against it, and stops it before
+# starting the real server. The healthcheck alone can pass inside that window,
+# and the next query then fails because the socket is gone. The entrypoint
+# execs the real server as PID 1 only after initialization completes, while a
+# temporary server is always a child of the entrypoint shell.
+server_is_pid1() {
+  [ "$(docker exec "${CONTAINER_NAME}" cat /proc/1/comm 2>/dev/null)" = 'postgres' ]
+}
+
 wait_for_healthy() {
   for _ in $(seq 1 60); do
-    if healthcheck; then
+    if server_is_pid1 && healthcheck; then
       return 0
     fi
     sleep 1
