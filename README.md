@@ -370,7 +370,9 @@ its own:
 
 Ticking a box on the Dependency Dashboard issue (an approval, a retry) starts a
 run at once instead of at the weekly one; Renovate's own edits of the issue
-start none.
+start none. Merging one of Renovate's pull requests also starts a run, so the
+dashboard and the next cumulative pull request follow the merge instead of the
+weekly run.
 
 Nothing is merged automatically. Run it on demand with
 `gh workflow run renovate.yml --repo carvvf/pgsql-docker`.
