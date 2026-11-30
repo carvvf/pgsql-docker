@@ -21,11 +21,13 @@ the matching PostgreSQL source tag and commit, the pinned `gosu` and
 `docker-library/postgres` entrypoint-script sources, and the Ubuntu runtime
 manifest digest. It rebuilds when any of these change, when the active image
 lacks an Ubuntu package upgrade that the build would install (`apt-get -s
-upgrade` inside it, see `tools/lib/package_upgrades.sh`), or when the active
-image was built from another commit of this repository, scans the candidate
-with Trivy, and publishes it to GHCR only if fixable HIGH and CRITICAL OS or
-library findings are absent. Findings without a listed fixed version produce
-explicit warning annotations and remain in the retained evidence.
+upgrade` inside it, see `tools/lib/package_upgrades.sh`), or when a file the
+build can read changed since the commit of this repository the active image
+was built from (anything but documentation, agent instructions, editor
+settings and the Renovate configuration), scans the candidate with Trivy, and
+publishes it to GHCR only if fixable HIGH and CRITICAL OS or library findings
+are absent. Findings without a listed fixed version produce explicit warning
+annotations and remain in the retained evidence.
 
 The runtime interface intentionally remains compatible with the official
 image and with Ragtime's PostgreSQL deployment:
@@ -317,14 +319,18 @@ contain the Go toolchain.
 Every push to `master` starts `rebuild-on-push.yml`, which runs the daily
 workflow with the same gates. The image records the commit of this repository it
 was built from (`io.github.carvvf.pgsql-docker.repository.revision`), and both
-workflows rebuild when the active image carries another commit, also when the
-upstream version and runtime base are unchanged. Documentation-only commits are
-included. Daily, manual and push-triggered runs of `scan-active-image.yml` are
-serialized, so two of them never both rebuild the same commit: a run started
-while another is in progress waits, and GitHub keeps only the most recent waiting
-run. A waiting manual `force_rebuild` replaced this way must be requested again.
-A `publish-custom.yml` run started directly is serialized only with other
-publications. To rebuild without a new commit, request one manually:
+workflows rebuild when a file the build can read differs between that commit and
+the current one (`tools/image_inputs_changed.sh`), also when the upstream version
+and runtime base are unchanged. A commit that changes only documentation, agent
+instructions, editor settings and the Renovate configuration leaves the active
+image current; tests and workflows count as inputs, because a push to `master`
+runs them only through a rebuild. Daily, manual and push-triggered runs of
+`scan-active-image.yml` are serialized, so two of them never both rebuild the
+same commit: a run started while another is in progress waits, and GitHub keeps
+only the most recent waiting run. A waiting manual `force_rebuild` replaced this
+way must be requested again. A `publish-custom.yml` run started directly is
+serialized only with other publications. To rebuild without a new commit, request
+one manually:
 
 ```bash
 gh workflow run scan-active-image.yml --repo carvvf/pgsql-docker -f force_rebuild=true

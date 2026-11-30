@@ -137,12 +137,14 @@ jobs:
             if [ "${active_ubuntu_base_digest}" = "${ubuntu_base_digest}" ]; then
               ubuntu_base_changed=false
             fi
-            # Commit of this repository the active image was built from. A
-            # different commit (including an image published before this label
-            # existed) means the Dockerfile, scripts or workflows may have
-            # changed, so the image is rebuilt even with unchanged upstream inputs.
+            # Commit of this repository the active image was built from. The image is
+            # rebuilt, even with unchanged upstream inputs, when a file the build can read
+            # differs between that commit and this one: the Dockerfile, scripts, tests or
+            # workflows. A commit that changes only documentation or the Renovate
+            # configuration leaves the image current. A missing label (an image published
+            # before it existed) or an unreachable commit rebuilds.
             active_repository_revision="$(docker image inspect "${image_ref}" --format '{{index .Config.Labels "io.github.carvvf.pgsql-docker.repository.revision"}}')"
-            if [ "${active_repository_revision}" = "${GITHUB_SHA}" ]; then
+            if ! bash tools/image_inputs_changed.sh "${active_repository_revision}"; then
               repository_changed=false
             fi
             # The runtime stage upgrades the Ubuntu packages on every build, but a

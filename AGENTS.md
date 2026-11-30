@@ -202,13 +202,14 @@ The expected checks are:
 2. Scan the active GHCR `latest` image and retain the report, unless a
    build-input signal in item 3 (or a manual request) already requires a
    rebuild; the candidate and the republished `latest` are scanned anyway.
-3. Build a custom candidate when the PostgreSQL source revision, Ubuntu
-   runtime digest, or gosu Go toolchain version has changed, the active image
-   lacks an Ubuntu package upgrade the build would install (simulated with
-   `apt-get -s upgrade` inside it), the active image was built from another
-   commit of this repository (checked daily and after
-   every push to `master`), the active image has findings, or a manual workflow
-   explicitly requests a rebuild.
+3. Build a custom candidate when the PostgreSQL source revision, Ubuntu runtime
+   digest, or gosu Go toolchain version has changed, the active image lacks an
+   Ubuntu package upgrade the build would install (simulated with `apt-get -s
+   upgrade` inside it), a file the build can read changed since the commit of
+   this repository the active image was built from (anything but documentation,
+   agent instructions, editor settings and the Renovate configuration; checked
+   daily and after every push to `master`), the active image has findings, or a
+   manual workflow explicitly requests a rebuild.
 4. Build and scan the `linux/amd64` candidate with Trivy. Scope the scan with
    `scanners: vuln` and `severity: HIGH,CRITICAL`. If the image bakes in an
    SBOM or other dependency-manifest file (for example an SPDX/CycloneDX

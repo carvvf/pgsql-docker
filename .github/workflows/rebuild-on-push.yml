@@ -1,11 +1,12 @@
 name: Rebuild on master push
 run-name: Rebuild for master commit ${{ github.sha }}
 
-# Every push to master publishes an image built from the pushed commit, also
-# when the upstream version and runtime base are unchanged. The daily scan
-# workflow is reused as is: its packaging-repository revision check sees the new
-# commit and runs the existing build, Trivy, runtime-test, publication and final
-# scan gates.
+# Every push to master that changes a file the build can read publishes an image
+# built from the pushed commit, also when the upstream version and runtime base
+# are unchanged. The daily scan workflow is reused as is: its packaging-repository
+# input check (tools/image_inputs_changed.sh) sees the change and runs the
+# existing build, Trivy, runtime-test, publication and final scan gates. A push
+# that changes only documentation or the Renovate configuration rebuilds nothing.
 on:
   push:
     branches:
