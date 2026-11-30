@@ -255,6 +255,18 @@ an empty answer to use the vendored fixture; without a terminal it fails:
 IMAGE_REF=pgsql-custom:local RAGTIME_REPO=gh:carvvf/ragtime-rag-orch bash tests/test-postgres-image.sh
 ```
 
+Run the native qualification `ragtime-rag-orch` performs before it deploys a
+store image. It repeats the suite's checks with the suite's container
+restrictions: PostgreSQL major 18 in the `org.opencontainers.image.version`
+label, the `postgres` user and group as `999:999`, the `pg_stat_statements`
+files where `pg_config` reports, and `postgres --version` matching the label.
+The pull-request and publication workflows run it after the smoke test, so an
+image the suite would refuse never becomes `latest`:
+
+```bash
+IMAGE_REF=pgsql-custom:local bash tests/test-orchestrator-qualification.sh
+```
+
 Local and CI scans use the newest patch release of Trivy 0.76, at or above
 0.76.1, published as an `aquasec/trivy` image. `scripts/trivy/resolve-version.sh`
 resolves it from the image's Docker Hub tags, ignoring release candidates and

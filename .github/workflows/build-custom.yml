@@ -238,6 +238,13 @@ jobs:
           IMAGE_REF: ${{ env.IMAGE_REF }}
         run: bash tests/test-postgres-image.sh
 
+      # The native checks ragtime-rag-orch runs before it deploys a store image, so an
+      # image the suite would refuse never becomes `latest`.
+      - name: Run the ragtime-rag-orch native qualification
+        env:
+          IMAGE_REF: ${{ env.IMAGE_REF }}
+        run: bash tests/test-orchestrator-qualification.sh
+
       - name: Show container logs on test failure
         if: failure()
         run: |
