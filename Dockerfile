@@ -49,14 +49,15 @@ ARG ENTRYPOINT_SOURCE_REPOSITORY
 ARG ENTRYPOINT_SOURCE_COMMIT
 ARG PG_MAJOR
 
-# Package index updates go through build/retry.sh, mounted for the command only: it
-# retries them with growing pauses while a distribution mirror is mid-sync.
+# Every apt command that downloads goes through build/retry.sh, mounted for the command
+# only: the index update and the package downloads of upgrade and install are retried
+# with growing pauses while a distribution mirror is mid-sync or unreachable.
 # --error-on=any makes an unreachable source an error, and so a retry, too: apt only
 # warns about it, and the install would then fail on a missing index.
 # hadolint ignore=DL3008
 RUN --mount=type=bind,source=build/retry.sh,target=/mnt/retry.sh \
     sh /mnt/retry.sh apt-get update --error-on=any \
-    && apt-get install -y --no-install-recommends ca-certificates git \
+    && sh /mnt/retry.sh apt-get install -y --no-install-recommends ca-certificates git \
     && rm -rf /var/lib/apt/lists/*
 
 RUN test -n "${PG_MAJOR}" \
@@ -96,7 +97,7 @@ ARG GO_TOOLCHAIN_SHA256
 # hadolint ignore=DL3008
 RUN --mount=type=bind,source=build/retry.sh,target=/mnt/retry.sh \
     sh /mnt/retry.sh apt-get update --error-on=any \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && sh /mnt/retry.sh apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 RUN if [ -z "${GO_TOOLCHAIN_VERSION}" ] || [ -z "${GO_TOOLCHAIN_SHA256}" ]; then \
       echo 'GO_TOOLCHAIN_VERSION and GO_TOOLCHAIN_SHA256 are required build arguments.' >&2; \
@@ -138,7 +139,7 @@ FROM ${UBUNTU_BASE_IMAGE} AS postgres-builder
 # hadolint ignore=DL3008
 RUN --mount=type=bind,source=build/retry.sh,target=/mnt/retry.sh \
     sh /mnt/retry.sh apt-get update --error-on=any \
-    && apt-get install -y --no-install-recommends \
+    && sh /mnt/retry.sh apt-get install -y --no-install-recommends \
       bison \
       build-essential \
       flex \
@@ -247,8 +248,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 # hadolint ignore=DL3008
 RUN --mount=type=bind,source=build/retry.sh,target=/mnt/retry.sh \
     sh /mnt/retry.sh apt-get update --error-on=any \
-    && apt-get upgrade -y \
-    && apt-get install -y --no-install-recommends \
+    && sh /mnt/retry.sh apt-get upgrade -y \
+    && sh /mnt/retry.sh apt-get install -y --no-install-recommends \
       ca-certificates \
       libreadline8 \
       libssl3 \
