@@ -1,10 +1,10 @@
 name: Pull request checks
 run-name: Checks for pull request ${{ github.event.pull_request.number }}
 
-# Builds, scans and tests the PostgreSQL image of every pull request to master through
-# build-custom.yml, which resolves the current verified build inputs, applies the
-# vulnerability policy of publication and never publishes. The reviewer sees the result
-# before merging; nothing is merged automatically. Pull requests opened by the Renovate
+# Builds, scans and tests the PostgreSQL image of every supported major for every pull
+# request to master through build-custom.yml, which resolves the current verified build
+# inputs, applies the vulnerability policy of publication and never publishes. The
+# reviewer sees the result before merging; nothing is merged automatically. Pull requests opened by the Renovate
 # GitHub App start it too. It also validates renovate.json5 with the Renovate release
 # renovate.yml runs, so a pull request that moves that release shows whether the
 # configuration needs a migration.
@@ -22,8 +22,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  majors:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      list: ${{ steps.majors.outputs.list }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: List the supported PostgreSQL majors
+        id: majors
+        run: |
+          set -euo pipefail
+          source tools/lib/build_inputs.sh
+          echo "list=$(supported_postgres_majors | jq -R . | jq -sc .)" >> "${GITHUB_OUTPUT}"
+
   build:
+    needs: majors
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres_major: ${{ fromJSON(needs.majors.outputs.list) }}
     uses: ./.github/workflows/build-custom.yml
+    with:
+      postgres_major: ${{ matrix.postgres_major }}
     permissions:
       contents: read
 

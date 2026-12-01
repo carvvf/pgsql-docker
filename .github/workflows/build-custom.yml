@@ -4,12 +4,16 @@ run-name: Build and scan source-built PostgreSQL image
 on:
   workflow_dispatch:
     inputs:
+      postgres_major:
+        description: Optional supported PostgreSQL major; empty builds the newest
+        required: false
+        default: ''
       image_tag_suffix:
         description: Optional suffix for the local candidate tag
         required: false
         default: ''
       postgres_source_ref:
-        description: Optional release tag of the major pinned as POSTGRES_MAJOR; empty follows its official image
+        description: Optional release tag of the selected major; empty follows its official image
         required: false
         default: ''
       postgres_source_revision:
@@ -17,7 +21,7 @@ on:
         required: false
         default: ''
       postgres_upstream_version:
-        description: Optional version of the major pinned as POSTGRES_MAJOR; verified against the official image
+        description: Optional version of the selected major; verified against the official image
         required: false
         default: ''
       postgres_upstream_digest:
@@ -46,6 +50,10 @@ on:
         default: ''
   workflow_call:
     inputs:
+      postgres_major:
+        required: false
+        default: ''
+        type: string
       image_tag_suffix:
         required: false
         default: ''
@@ -128,6 +136,7 @@ jobs:
       - name: Resolve verified build inputs
         id: build_inputs
         env:
+          POSTGRES_MAJOR: ${{ inputs.postgres_major }}
           POSTGRES_SOURCE_REF: ${{ inputs.postgres_source_ref }}
           POSTGRES_SOURCE_REVISION: ${{ inputs.postgres_source_revision }}
           POSTGRES_UPSTREAM_VERSION: ${{ inputs.postgres_upstream_version }}
@@ -148,7 +157,7 @@ jobs:
           if [ -z "${tag_suffix}" ]; then
             tag_suffix="${GITHUB_SHA}"
           fi
-          echo "IMAGE_REF=local/pgsql-custom:amd64-${tag_suffix}" >> "${GITHUB_ENV}"
+          echo "IMAGE_REF=local/pgsql-custom:amd64-${{ steps.build_inputs.outputs.postgres_major }}-${tag_suffix}" >> "${GITHUB_ENV}"
 
       - name: Build linux/amd64 image without pushing
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -159,8 +168,8 @@ jobs:
           pull: true
           push: false
           tags: ${{ env.IMAGE_REF }}
-          cache-from: type=gha,scope=pgsql-source-amd64
-          cache-to: type=gha,mode=max,scope=pgsql-source-amd64
+          cache-from: type=gha,scope=pgsql-source-amd64-${{ steps.build_inputs.outputs.postgres_major }}
+          cache-to: type=gha,mode=max,scope=pgsql-source-amd64-${{ steps.build_inputs.outputs.postgres_major }}
           build-args: |
             PG_MAJOR=${{ steps.build_inputs.outputs.postgres_major }}
             POSTGRES_SOURCE_REF=${{ steps.build_inputs.outputs.source_ref }}
@@ -228,7 +237,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: trivy-candidate-amd64-${{ github.run_id }}-${{ github.run_attempt }}
+          name: trivy-candidate-amd64-${{ steps.build_inputs.outputs.postgres_major }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: trivy-report-candidate-amd64.json
           if-no-files-found: ignore
           retention-days: 14

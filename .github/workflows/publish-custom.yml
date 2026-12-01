@@ -4,8 +4,11 @@ run-name: Publish source-built PostgreSQL image
 on:
   workflow_dispatch:
     inputs:
+      postgres_major:
+        description: PostgreSQL major to publish, one of the supported majors in tools/lib/build_inputs.sh
+        required: true
       postgres_upstream_ref:
-        description: Optional immutable official image reference; empty resolves the major pinned as POSTGRES_MAJOR
+        description: Optional immutable official image reference; empty resolves the selected major's official tag
         required: false
         default: ''
       postgres_upstream_version:
@@ -46,6 +49,9 @@ on:
         default: ''
   workflow_call:
     inputs:
+      postgres_major:
+        required: true
+        type: string
       postgres_upstream_ref:
         required: false
         type: string
@@ -100,8 +106,11 @@ env:
   TRIVY_DISABLE_TELEMETRY: 'true'
   TRIVY_SKIP_VERSION_CHECK: 'true'
 
+# One group per major serializes the publications that read and extend that major's custom
+# sequence and move its major tag. GitHub keeps one pending run per group and replaces it
+# with a newer one, so a group shared by several majors could drop one major's publication.
 concurrency:
-  group: pgsql-image-publish-${{ github.repository }}
+  group: pgsql-image-publish-${{ github.repository }}-${{ inputs.postgres_major }}
   cancel-in-progress: false
 
 jobs:
@@ -145,15 +154,14 @@ jobs:
         run: python3 -m unittest discover -s tests -p test_gosu_modules.py
 
       # PostgreSQL's on-disk format is not compatible across major versions
-      # (see AGENTS.md "Version and upgrade policy"). Pulling the
-      # official image tag of POSTGRES_MAJOR, rather than "postgres:latest",
-      # structurally prevents this workflow from ever auto-resolving the next
-      # major: moving to it requires a deliberate edit of POSTGRES_MAJOR, not
-      # just a rerun.
+      # (see AGENTS.md "Version and upgrade policy"). Pulling the official image tag of
+      # the selected supported major, rather than "postgres:latest", structurally prevents
+      # this workflow from resolving another major, and the tags it moves name that major.
       - name: Resolve upstream release, source revisions, Ubuntu base, and custom version
         id: resolve
         env:
           GH_TOKEN: ${{ github.token }}
+          POSTGRES_MAJOR: ${{ inputs.postgres_major }}
           POSTGRES_UPSTREAM_REF: ${{ inputs.postgres_upstream_ref }}
           POSTGRES_UPSTREAM_VERSION: ${{ inputs.postgres_upstream_version }}
           POSTGRES_UPSTREAM_DIGEST: ${{ inputs.postgres_upstream_digest }}
@@ -185,19 +193,20 @@ jobs:
             package_scope="/users/${owner}"
           fi
 
+          # The highest rebuild of this PostgreSQL version among the tags of every page of
+          # the package listing, whichever major tag currently names it.
           latest_n=''
           set +e
-          versions_json="$(gh api -H 'Accept: application/vnd.github+json' "${package_scope}/packages/container/${package_name}/versions?per_page=100" 2>/tmp/pgsql-ghcr-versions.err)"
+          versions_json="$(
+            gh api --paginate -H 'Accept: application/vnd.github+json' \
+              "${package_scope}/packages/container/${package_name}/versions?per_page=100" \
+              2>/tmp/pgsql-ghcr-versions.err | jq -s 'add // []'
+          )"
           versions_status=$?
           set -e
           if [ "${versions_status}" -eq 0 ]; then
             latest_n="$(
-              jq -r '
-                .[]
-                | .metadata.container.tags // []
-                | select(index("latest"))
-                | .[]
-              ' <<<"${versions_json}" \
+              jq -r '.[] | .metadata.container.tags // [] | .[]' <<<"${versions_json}" \
                 | sed -nE "s/^${escaped_upstream_version}-custom\\.([0-9]+)$/\\1/p" \
                 | sort -n \
                 | tail -n1
@@ -264,7 +273,7 @@ jobs:
       OCI_IMAGE_REF: local/pgsql-custom:amd64-${{ needs.preflight.outputs.version }}
       OCI_ARCHIVE_TAG: amd64-${{ needs.preflight.outputs.version }}
       RELEASE_IMAGE: ${{ needs.preflight.outputs.image_ref }}:${{ needs.preflight.outputs.version }}
-      LATEST_IMAGE: ${{ needs.preflight.outputs.image_ref }}:latest
+      MAJOR_IMAGE: ${{ needs.preflight.outputs.image_ref }}:${{ needs.preflight.outputs.postgres_major }}
 
     steps:
       - name: Checkout repository
@@ -281,8 +290,8 @@ jobs:
           pull: true
           provenance: mode=max
           sbom: true
-          cache-from: type=gha,scope=pgsql-source-amd64
-          cache-to: type=gha,mode=max,scope=pgsql-source-amd64
+          cache-from: type=gha,scope=pgsql-source-amd64-${{ needs.preflight.outputs.postgres_major }}
+          cache-to: type=gha,mode=max,scope=pgsql-source-amd64-${{ needs.preflight.outputs.postgres_major }}
           tags: ${{ env.LOCAL_IMAGE_REF }}
           outputs: type=oci,dest=${{ env.OCI_ARCHIVE }},name=${{ env.OCI_IMAGE_REF }}
           labels: |
@@ -379,7 +388,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: trivy-candidate-amd64-${{ github.run_id }}-${{ github.run_attempt }}
+          name: trivy-candidate-amd64-${{ needs.preflight.outputs.postgres_major }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: /tmp/trivy-report-candidate-amd64.json
           if-no-files-found: ignore
           retention-days: 14
@@ -393,7 +402,7 @@ jobs:
         run: bash tests/test-postgres-image.sh
 
       # The native checks ragtime-rag-orch runs before it deploys a store image, so an
-      # image the suite would refuse never becomes `latest`.
+      # image the suite would refuse is never published.
       - name: Run the ragtime-rag-orch native qualification
         env:
           IMAGE_REF: ${{ env.LOCAL_IMAGE_REF }}
@@ -423,7 +432,7 @@ jobs:
             -e OCI_IMAGE_REF \
             -e OCI_ARCHIVE_TAG \
             -e RELEASE_IMAGE \
-            -e LATEST_IMAGE \
+            -e MAJOR_IMAGE \
             -e REGISTRY_AUTH_FILE=/tmp/auth.json \
             -v "${OCI_ARCHIVE}:/image.oci.tar:ro" \
             --entrypoint /bin/sh \
@@ -433,7 +442,7 @@ jobs:
               skopeo copy --all --retry-times 3 \
                 "oci-archive:/image.oci.tar:${OCI_ARCHIVE_TAG}" "docker://${RELEASE_IMAGE}"
               skopeo copy --all --retry-times 3 \
-                "docker://${RELEASE_IMAGE}" "docker://${LATEST_IMAGE}"
+                "docker://${RELEASE_IMAGE}" "docker://${MAJOR_IMAGE}"
             '
 
       - name: Verify the published linux/amd64 manifest
@@ -459,7 +468,7 @@ jobs:
             echo '## Publish result'
             echo '- Published platform: linux/amd64'
             echo "- Published image: ${RELEASE_IMAGE}"
-            echo "- Mutable tag: ${LATEST_IMAGE}"
+            echo "- Mutable major tag: ${MAJOR_IMAGE}"
             echo '- PostgreSQL source: ${{ needs.preflight.outputs.source_ref }}@${{ needs.preflight.outputs.source_revision }}'
             echo '- gosu source: ${{ needs.preflight.outputs.gosu_source_ref }}@${{ needs.preflight.outputs.gosu_source_revision }}'
             echo '- gosu Go toolchain: ${{ needs.preflight.outputs.go_toolchain_version }}'

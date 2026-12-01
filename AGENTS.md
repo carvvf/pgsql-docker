@@ -2,9 +2,10 @@
 
 ## Purpose and scope
 
-This repository builds and publishes a custom, hardened PostgreSQL container
-image from the upstream PostgreSQL source release corresponding to the official
-`postgres` Docker Hub tag of the major pinned as `POSTGRES_MAJOR` in
+This repository builds and publishes custom, hardened PostgreSQL container
+images from the upstream PostgreSQL source release corresponding to the official
+`postgres` Docker Hub tag of each supported major, every major from
+`POSTGRES_OLDEST_MAJOR` to `POSTGRES_NEWEST_MAJOR` in
 `tools/lib/build_inputs.sh`. Its final runtime base is the Ubuntu LTS release
 pinned as `UBUNTU_SERIES` in `tools/lib/build_inputs.sh`, and it is published
 to GitHub Container Registry (GHCR) for `linux/amd64`.
@@ -106,30 +107,47 @@ explicitly requested change, not a default.
 ## Version and upgrade policy
 
 PostgreSQL's on-disk format is compatible within a major version but not
-across major versions: unlike Qdrant, a mutable `latest` tag must never
-silently cross a major-version boundary, because doing so against an existing
-data volume breaks the running database without an explicit `pg_upgrade` (or
-dump/restore) step.
+across major versions: unlike Qdrant, no mutable tag may ever cross a
+major-version boundary, because doing so against an existing data volume
+breaks the running database without an explicit `pg_upgrade` (or
+dump/restore) step. With the image's `PGDATA` under
+`/var/lib/postgresql/<major>/docker`, an image of another major even finds an
+empty data directory and silently initializes a new, empty database.
 
-- Track the official `postgres` tag of the pinned major as the version-parity
-  signal. `POSTGRES_MAJOR` in `tools/lib/build_inputs.sh` is the source every
-  reference, check, label and build argument derives from. Track it the same
-  way `qdrant-docker` tracks `qdrant/qdrant:latest` — to resolve the current
-  upstream minor version and its manifest digest, not to reuse its layers.
-- Automatic daily rebuilds apply only within the pinned major version: a new
-  minor release of the pinned major, or a changed Ubuntu runtime-base digest, or
-  HIGH/CRITICAL findings in the active image.
-- A PostgreSQL major-version bump (for example 18 to 19) is never automatic. It
-  requires an explicit, user-authorized change of `POSTGRES_MAJOR`, which
-  Renovate lists on the Dependency Dashboard and proposes as a pull request
-  only once approved, and it must ship with operator guidance for running
-  `pg_upgrade` (or an equivalent dump/restore) against Ragtime's
-  `postgres_data` volume before the new image is deployed.
+- Build every supported major, from `POSTGRES_OLDEST_MAJOR` to
+  `POSTGRES_NEWEST_MAJOR` in `tools/lib/build_inputs.sh`, side by side: a build
+  selects one as `POSTGRES_MAJOR`, the source every reference, check, label and
+  build argument of that build derives from. The daily scan, the publication
+  and the pull-request build run once per major.
+- Track the official `postgres` tag of each major as its version-parity
+  signal, the same way `qdrant-docker` tracks `qdrant/qdrant:latest` — to
+  resolve the current upstream minor version and its manifest digest, not to
+  reuse its layers.
+- Automatic daily rebuilds apply only within each major: a new minor release
+  of that major, or a changed Ubuntu runtime-base digest, or HIGH/CRITICAL
+  findings in that major's active image.
+- Each major has its own tags: the immutable `<postgres-version>-custom.<N>`
+  and the mutable `<major>`. `latest` is not published: with several majors,
+  any automatic choice for it would cross a major.
+- Adding a major is never automatic. It is an explicit, user-authorized raise
+  of `POSTGRES_NEWEST_MAJOR`, which Renovate lists on the Dependency Dashboard
+  and proposes as a pull request only once approved. It requires that
+  `ragtime-rag-orch` accepts the new major first, and adds it to
+  `QUALIFIED_MAJORS` in `tests/test-orchestrator-qualification.sh` in the same
+  pull request. `ragtime-rag-orch` moves its installations to it through its own
+  major upgrade.
+- Dropping a major at its end of life is an explicit raise of
+  `POSTGRES_OLDEST_MAJOR`. Retention still keeps the newest rebuilds of every
+  major present in the registry, which an installation still on it needs to
+  upgrade from it.
+- Build every major on the one Ubuntu release of `UBUNTU_SERIES`: a
+  CloudNativePG major upgrade requires source and target images of the same
+  distribution, so a new Ubuntu release moves every major together.
 
 ## Security and update policy
 
 - Resolve the official PostgreSQL minor version and the official image's
-  manifest digest during CI (from the official tag of the pinned major), then
+  manifest digest during CI (from the official tag of the selected major), then
   resolve and verify the
   matching upstream PostgreSQL source tag and commit. Record all immutable
   identifiers in OCI labels and workflow output.
@@ -173,15 +191,16 @@ dump/restore) step.
 - Produce and retain JSON scan reports as GitHub Actions artifacts. A report
   is evidence, not a reason to weaken the gate.
 - Use immutable release tags in the form
-  `<postgres-version>-custom.<N>` and update the mutable `latest` tag only
+  `<postgres-version>-custom.<N>` and update the mutable `<major>` tag only
   after the candidate has passed build, scan, and runtime checks, and only
-  within the pinned major version (see "Version and upgrade policy").
+  within its own major version (see "Version and upgrade policy").
 - The daily workflow succeeds after a successful rebuild and clean final scan.
-  Operators remain responsible for pulling and redeploying the new `latest`
-  image; do not introduce intentional failures as update notifications.
-- Serialize scan/publish runs with a shared GitHub Actions concurrency group.
-  This prevents competing runs from racing on `latest` or the custom sequence
-  number.
+  Operators remain responsible for pulling and redeploying the new image of
+  their major; do not introduce intentional failures as update notifications.
+- Serialize scan runs with a shared GitHub Actions concurrency group, and
+  publish runs with one group per major. This prevents competing runs from
+  racing on a major tag or a custom sequence number, while a publication of one
+  major can never replace the pending publication of another.
 - GHCR retention must keep every kept tag pullable: keep the platform and
   attestation manifests of every kept tag, which GHCR lists as untagged
   versions, read them from the registry and fail without deleting anything if
@@ -197,11 +216,12 @@ than copying Qdrant- or Unoserver-specific logic.
 The expected checks are:
 
 1. Resolve the official PostgreSQL minor version and source tag/commit, the
-   official image digest of the pinned major, the Ubuntu runtime-base digest,
+   official image digest of the selected major, the Ubuntu runtime-base digest,
    the pinned `gosu` source commit, and the Go toolchain used to build it.
-2. Scan the active GHCR `latest` image and retain the report, unless a
-   build-input signal in item 3 (or a manual request) already requires a
-   rebuild; the candidate and the republished `latest` are scanned anyway.
+2. Scan the active GHCR image of each major (its `<major>` tag) and retain the
+   report, unless a build-input signal in item 3 (or a manual request) already
+   requires a rebuild; the candidate and the republished major tag are scanned
+   anyway.
 3. Build a custom candidate when the PostgreSQL source revision, Ubuntu runtime
    digest, or gosu Go toolchain version has changed, the active image lacks an
    Ubuntu package upgrade the build would install (simulated with `apt-get -s
@@ -227,7 +247,7 @@ The expected checks are:
    `pg_stat_statements` loads, confirm the `gosu postgres psql ... select 1`
    healthcheck command succeeds, then verify persistence across a restart
    using the `postgres_data` volume.
-6. Publish the versioned tag and `latest` only after every required check
+6. Publish the versioned tag and the major tag only after every required check
    passes; inspect the published manifest to confirm `linux/amd64`. If the
    publish step sets `provenance: mode=max` and/or `sbom: true`, buildx
    attaches a non-platform attestation manifest to the same OCI index. Filter
@@ -237,7 +257,7 @@ The expected checks are:
    check breaks the moment that attestation manifest is added.
    `qdrant-docker` shipped the unfiltered version first and had to fix it;
    start with the filtered form here.
-7. Re-scan the published mutable `latest` tag and fail if fixable HIGH or CRITICAL
+7. Re-scan the published mutable major tag and fail if fixable HIGH or CRITICAL
    vulnerabilities remain. Findings without a listed fix produce warnings; a
    clean rebuild completes successfully without a vulnerability warning.
 
@@ -287,7 +307,7 @@ manage pull credentials. Do not silently turn a public Docker Hub dependency
 into an inaccessible private GHCR dependency.
 
 The downstream update procedure, for a minor-version or OS-patch update
-within the same pinned PostgreSQL major version, is:
+within the same PostgreSQL major version, is:
 
 ```bash
 docker compose pull postgres
@@ -303,7 +323,8 @@ never be performed with a routine `pull`/`up -d`: it requires `pg_upgrade` (or
 dump/restore) against `postgres_data` before the new image can start
 correctly. State this distinction whenever recommending an update.
 
-For development, `latest` is acceptable. For controlled production rollouts,
+For development, the major tag (`18`) is acceptable: it never crosses a major.
+For controlled production rollouts,
 prefer an explicit immutable `-custom.N` tag so rollback and provenance are
 unambiguous.
 

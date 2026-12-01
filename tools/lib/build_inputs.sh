@@ -47,13 +47,17 @@ resolve_source_revision() {
 GO_TOOLCHAIN_SERIES='1.27'
 GO_RELEASES_URL='https://go.dev/dl/?mode=json&include=all'
 
-# PostgreSQL major version of the image. Every reference, check, label and build
-# argument derives from it. Its on-disk format is not compatible across majors, so
-# a new major is a reviewed change that ships with a tested pg_upgrade (or
-# dump/restore) procedure: Renovate lists it on the Dependency Dashboard and opens
-# its pull request only once approved.
+# PostgreSQL majors built by this repository: every major from the oldest to the newest,
+# each published under its own tags. A build selects one of them as POSTGRES_MAJOR, and
+# every reference, check, label and build argument of that build derives from it. The
+# on-disk format is not compatible across majors, so no tag ever moves from one major to
+# another. Renovate follows only the newest: its pull request for a new major, listed on
+# the Dependency Dashboard and opened only once approved, adds that major while the
+# previous ones keep receiving their minor releases. Raising the oldest drops a major and
+# is a deliberate edit.
+POSTGRES_OLDEST_MAJOR='18'
 # renovate: datasource=docker depName=postgres
-POSTGRES_MAJOR='18'
+POSTGRES_NEWEST_MAJOR='18'
 
 # Ubuntu release of the runtime base. Every resolved reference, check and label
 # derives from it; the Dockerfile default for direct builds mirrors it under test.
@@ -110,13 +114,36 @@ resolve_go_toolchain() {
   fi
 }
 
+# Prints the supported PostgreSQL majors, oldest first, one per line.
+supported_postgres_majors() {
+  if [[ ! "${POSTGRES_OLDEST_MAJOR}" =~ ^[1-9][0-9]*$ ]] || [[ ! "${POSTGRES_NEWEST_MAJOR}" =~ ^[1-9][0-9]*$ ]] \
+    || [ "${POSTGRES_OLDEST_MAJOR}" -gt "${POSTGRES_NEWEST_MAJOR}" ]; then
+    build_input_error "Invalid supported PostgreSQL majors: ${POSTGRES_OLDEST_MAJOR} to ${POSTGRES_NEWEST_MAJOR}."
+    return 1
+  fi
+  seq "${POSTGRES_OLDEST_MAJOR}" "${POSTGRES_NEWEST_MAJOR}"
+}
+
+# Sets POSTGRES_MAJOR to the requested major, the newest when none is requested, after
+# checking that it is supported.
+select_postgres_major() {
+  local requested="${POSTGRES_MAJOR:-${POSTGRES_NEWEST_MAJOR}}" supported
+  supported="$(supported_postgres_majors)" || return
+  if ! grep -Fxq -- "${requested}" <<<"${supported}"; then
+    build_input_error "PostgreSQL major ${requested} is not supported; supported majors: $(tr '\n' ' ' <<<"${supported}")"
+    return 1
+  fi
+  POSTGRES_MAJOR="${requested}"
+}
+
 resolve_build_inputs() {
   local required
   for required in docker git awk curl jq; do
     command -v "${required}" >/dev/null || { build_input_error "${required} is required."; return 1; }
   done
+  select_postgres_major || return
   if [ "${PG_MAJOR:-${POSTGRES_MAJOR}}" != "${POSTGRES_MAJOR}" ]; then
-    build_input_error "Only PostgreSQL major ${POSTGRES_MAJOR} is supported; a major upgrade requires a coordinated migration."
+    build_input_error "PG_MAJOR ${PG_MAJOR} differs from the selected PostgreSQL major ${POSTGRES_MAJOR}."
     return 1
   fi
   local requested_version="${POSTGRES_UPSTREAM_VERSION:-}"

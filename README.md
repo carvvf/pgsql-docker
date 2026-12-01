@@ -6,17 +6,18 @@ CI publication blocks fixable HIGH/CRITICAL findings and reports findings withou
 > **Written with AI assistance.** This document was generated with the help of an AI
 > assistant and may contain inaccuracies. Verify anything critical against the source code.
 
-This repository publishes a hardened `linux/amd64` PostgreSQL image compiled
+This repository publishes hardened `linux/amd64` PostgreSQL images compiled
 from the verified upstream source release corresponding to the official
-`postgres` image of the major pinned as `POSTGRES_MAJOR` in
-`tools/lib/build_inputs.sh`. Its final runtime base is the Ubuntu LTS release
+`postgres` image of each supported major: every major from
+`POSTGRES_OLDEST_MAJOR` to `POSTGRES_NEWEST_MAJOR` in
+`tools/lib/build_inputs.sh`, each built and tagged on its own. Their final runtime base is the Ubuntu LTS release
 pinned as `UBUNTU_SERIES` in `tools/lib/build_inputs.sh`. Every resolved
 reference, check and label derives from that constant, and the tests keep the
 Dockerfile default for direct builds equal to it. A new LTS release is a
 reviewed change, listed on the Dependency Dashboard and proposed as a pull
 request only once approved.
 
-Its daily GitHub Actions workflow resolves the official-image manifest digest,
+Its daily GitHub Actions workflow resolves, for each supported major, the official-image manifest digest,
 the matching PostgreSQL source tag and commit, the pinned `gosu` and
 `docker-library/postgres` entrypoint-script sources, and the Ubuntu runtime
 manifest digest. It rebuilds when any of these change, when the active image
@@ -39,8 +40,9 @@ image and with Ragtime's PostgreSQL deployment:
   fixed `postgres` uid/gid (999) via `gosu` — required verbatim because
   Ragtime's healthcheck and AppArmor profile assume this exact sequence
 - persistent data at `/var/lib/postgresql` (PostgreSQL 18+ places the actual
-  data directory at the major-version-specific `/var/lib/postgresql/18/docker`
-  subpath within that mount)
+  data directory at the major-version-specific `/var/lib/postgresql/<major>/docker`
+  subpath within that mount, so an image of another major finds an empty data
+  directory there and initializes a new, empty database)
 - `initdb --locale-provider=builtin --builtin-locale=C.UTF-8`, decoupling
   collation from OS glibc/ICU packages so that OS patch rebuilds cannot
   silently change collation behavior against existing data
@@ -56,16 +58,21 @@ The image is intentionally amd64-only. It does not publish an arm64 manifest.
 Published images use two tags:
 
 - `<postgres-version>-custom.<N>` is immutable and records the custom
-  rebuild (for example `18.6-custom.3`).
-- `latest` moves only after the candidate has passed the build, Trivy, and
-  runtime test gates.
+  rebuild (for example `18.6-custom.3`). The sequence counts the rebuilds of one
+  PostgreSQL version.
+- `<major>` (for example `18`) moves to each new rebuild of that major, only
+  after the candidate has passed the build, Trivy, and runtime test gates.
 
-`latest` only ever tracks minor releases and OS-patch rebuilds within the
-pinned PostgreSQL major version (18). A major-version move (to 19) is never
-automatic: PostgreSQL's on-disk format is not compatible across major
-versions, so that step is a deliberate, coordinated change requiring
-`pg_upgrade` (or dump/restore) against Ragtime's data volume. See AGENTS.md
-"Version and upgrade policy".
+A major tag only ever tracks minor releases and OS-patch rebuilds of its own
+major. No tag moves from one major to another: PostgreSQL's on-disk format is
+not compatible across major versions, so a new major is published under its own
+tags beside the previous ones, which keep receiving their rebuilds, and moving
+a deployment to it requires `pg_upgrade` (or dump/restore) against its data.
+See AGENTS.md "Version and upgrade policy".
+
+`latest` is no longer published: with several majors built side by side, any
+automatic choice for it would cross a major. It stays on the last PostgreSQL 18
+rebuild it named until retention removes that version.
 
 The daily workflow completes successfully after a clean rebuild. Operators
 should review workflow summaries and published tags, then pull and redeploy
@@ -77,10 +84,10 @@ For a controlled rollout, use an immutable tag. For example:
 image: ghcr.io/carvvf/pgsql-docker:18.6-custom.3
 ```
 
-For a development deployment that tracks verified daily updates:
+For a development deployment that tracks verified daily updates of one major:
 
 ```yaml
-image: ghcr.io/carvvf/pgsql-docker:latest
+image: ghcr.io/carvvf/pgsql-docker:18
 ```
 
 The GHCR package must be public or the deployment host must authenticate before
@@ -90,8 +97,10 @@ pulling it.
 
 `retention-cleanup.yml` runs weekly and deletes old GHCR versions. It keeps:
 
-- the version tagged `latest`;
-- the ten newest custom rebuilds, for rollback;
+- the version each major tag names;
+- the ten newest custom rebuilds of every PostgreSQL major present in the
+  registry, supported or not: an installation still on a major needs its
+  newest rebuild to upgrade from it, and to roll a failed upgrade back;
 - every version updated in the last 60 days;
 - the platform and attestation manifests of every kept tag. Each tag names an
   OCI index, and GHCR lists its manifests as separate untagged versions;
@@ -120,19 +129,20 @@ docker compose up -d postgres
 Do not use `docker compose down -v` for an image update because it removes
 the PostgreSQL data volume.
 
-A PostgreSQL major-version update is a separate, explicit operation and must
-never be performed with a routine pull/up: it requires `pg_upgrade` (or
-dump/restore) against `postgres_data` before the new image can start
-correctly.
+A routine pull/up never changes the major as long as the service names a major
+tag. A PostgreSQL major-version update is a separate, explicit operation: it
+requires `pg_upgrade` (or dump/restore) against `postgres_data` before the image
+of the new major can start on it.
 
 ## Local build and validation
 
-Build the release of the pinned PostgreSQL major currently identified by its
+Build the release of a supported PostgreSQL major currently identified by its
 official image from source on the pinned Ubuntu release, using the same input
-resolver as GitHub Actions:
+resolver as GitHub Actions. `POSTGRES_MAJOR` selects the major and defaults to the
+newest:
 
 ```bash
-bash tools/build_local_image.sh
+POSTGRES_MAJOR=18 bash tools/build_local_image.sh
 ```
 
 The VS Code `Docker: build local image` task invokes this entrypoint. It pulls
@@ -157,7 +167,7 @@ POSTGRES_SOURCE_REF=REL_<major>_<minor> bash tools/build_local_image.sh
 the standalone build workflow, daily scan, and publication preflight.
 `bash tools/resolve_build_inputs.sh` prints resolved `key=value` outputs without
 compiling or publishing an image. Optional environment inputs are
-`POSTGRES_UPSTREAM_REF`, `POSTGRES_UPSTREAM_VERSION`, `POSTGRES_UPSTREAM_DIGEST`,
+`POSTGRES_MAJOR`, `POSTGRES_UPSTREAM_REF`, `POSTGRES_UPSTREAM_VERSION`, `POSTGRES_UPSTREAM_DIGEST`,
 `POSTGRES_SOURCE_REF`, `POSTGRES_SOURCE_REVISION`, `GOSU_SOURCE_REF`,
 `GOSU_SOURCE_REVISION`, `GO_TOOLCHAIN_VERSION`, `GO_TOOLCHAIN_SHA256`,
 `ENTRYPOINT_SOURCE_COMMIT`, `UBUNTU_BASE_IMAGE`, and `UBUNTU_BASE_DIGEST`.
@@ -167,10 +177,10 @@ explicit release override must resolve to its verified upstream commit.
 Explicit digest references retain their release signal, and an explicit
 entrypoint commit is retained and verified during the Dockerfile checkout.
 
-The resolver rejects `postgres:latest`, references to other majors, and even an
-explicitly pinned digest whose image reports a major other than the pinned one.
-Every build passes `PG_MAJOR` from `POSTGRES_MAJOR` explicitly, and the
-Dockerfile has no default for it. This preserves the existing data format
+The resolver rejects an unsupported major, `postgres:latest`, references to
+other majors, and even an explicitly pinned digest whose image reports a major
+other than the selected one. Every build passes `PG_MAJOR` from the selected
+major explicitly, and the Dockerfile has no default for it. This preserves the existing data format
 contract; a major upgrade remains a separate coordinated operation. Ubuntu
 inputs must identify the official image of the pinned release.
 
@@ -259,11 +269,11 @@ IMAGE_REF=pgsql-custom:local RAGTIME_REPO=gh:carvvf/ragtime-rag-orch bash tests/
 
 Run the native qualification `ragtime-rag-orch` performs before it deploys a
 store image. It repeats the suite's checks with the suite's container
-restrictions: PostgreSQL major 18 in the `org.opencontainers.image.version`
-label, the `postgres` user and group as `999:999`, the `pg_stat_statements`
+restrictions: a major of `QUALIFIED_MAJORS` in the
+`org.opencontainers.image.version` label, the `postgres` user and group as `999:999`, the `pg_stat_statements`
 files where `pg_config` reports, and `postgres --version` matching the label.
 The pull-request and publication workflows run it after the smoke test, so an
-image the suite would refuse never becomes `latest`:
+image the suite would refuse is never published:
 
 ```bash
 IMAGE_REF=pgsql-custom:local bash tests/test-orchestrator-qualification.sh
@@ -368,11 +378,12 @@ its own:
   versions of the GitHub Actions and of the Renovate release the workflow runs;
 - on the Dependency Dashboard issue, awaiting approval, as separate items: a
   new Ubuntu LTS release (`UBUNTU_SERIES` and the Dockerfile default that
-  mirrors it) and a new PostgreSQL major (`POSTGRES_MAJOR`). Approving an item
-  opens its own pull request, where the change is built and tested. A
-  PostgreSQL major also needs the `pg_upgrade` or dump/restore procedure for
-  `postgres_data` and the matching change in `ragtime-rag-orch` before it is
-  merged.
+  mirrors it) and a new PostgreSQL major (`POSTGRES_NEWEST_MAJOR`), which adds
+  that major beside the previous ones. Approving an item opens its own pull
+  request, where the change is built and tested. A new PostgreSQL major also
+  needs `ragtime-rag-orch` to accept it, and `QUALIFIED_MAJORS` to gain it in the
+  same pull request, before it is merged. Dropping a major at its end of life is
+  a deliberate raise of `POSTGRES_OLDEST_MAJOR`.
 
 Ticking a box on the Dependency Dashboard issue (an approval, a retry) starts a
 run at once instead of at the weekly one; Renovate's own edits of the issue
@@ -389,8 +400,8 @@ The workspace provides these tasks without requiring locally installed lint or
 scanner binaries:
 
 - `Docker: build local image` compiles `pgsql-custom:local` from the
-  verified official release signal of the pinned PostgreSQL major on the pinned
-  Ubuntu release.
+  verified official release signal of the newest supported PostgreSQL major on
+  the pinned Ubuntu release.
 - `Test: PostgreSQL runtime` builds the image and runs the Ragtime-compatible
   smoke test against the bootstrap scripts of `carvvf/ragtime-rag-orch`'s
   `master` branch, downloaded with the GitHub CLI. Only when that download

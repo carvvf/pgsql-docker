@@ -16,9 +16,10 @@ UBUNTU_SERIES = re.search(
     (REPO_ROOT / "tools" / "lib" / "build_inputs.sh").read_text(encoding="utf-8"),
     re.MULTILINE,
 ).group(1)
-# The PostgreSQL major is read from its source in the same way.
+# The newest PostgreSQL major, which a build selects when none is requested, is read from
+# its source in the same way.
 POSTGRES_MAJOR = re.search(
-    r"^POSTGRES_MAJOR='([0-9]+)'$",
+    r"^POSTGRES_NEWEST_MAJOR='([0-9]+)'$",
     (REPO_ROOT / "tools" / "lib" / "build_inputs.sh").read_text(encoding="utf-8"),
     re.MULTILINE,
 ).group(1)
@@ -67,6 +68,7 @@ INPUT_NAMES = (
     "ENTRYPOINT_SOURCE_COMMIT",
     "UBUNTU_BASE_IMAGE",
     "UBUNTU_BASE_DIGEST",
+    "POSTGRES_MAJOR",
     "PG_MAJOR",
     "IMAGE_REF",
 )
@@ -251,6 +253,8 @@ class BuildInputTests(unittest.TestCase):
 
     def test_major_upgrade_and_unpinned_latest_are_rejected(self):
         for inputs in (
+            {"POSTGRES_MAJOR": NEXT_MAJOR},
+            {"POSTGRES_MAJOR": "latest"},
             {"PG_MAJOR": NEXT_MAJOR},
             {"POSTGRES_SOURCE_REF": f"REL_{NEXT_MAJOR}_0"},
             {"POSTGRES_UPSTREAM_VERSION": NEXT_MAJOR + ".0"},
@@ -301,14 +305,22 @@ class BuildInputTests(unittest.TestCase):
         self.assertIsNotNone(default)
         self.assertEqual(default.group(1), "ubuntu:" + UBUNTU_SERIES)
 
-    def test_postgres_major_governs_the_resolved_major(self):
-        # Moving to another major edits POSTGRES_MAJOR: the official image tag, the
-        # source tag and version checks and the PG_MAJOR build argument all follow it.
+    def add_next_major(self):
+        """A copy of the tools whose newest major is the next one, as Renovate proposes it."""
         tools = self.root / "tools"
         shutil.copytree(REPO_ROOT / "tools", tools)
         library = tools / "lib" / "build_inputs.sh"
-        pinned = f"POSTGRES_MAJOR='{POSTGRES_MAJOR}'"
-        library.write_text(library.read_text(encoding="utf-8").replace(pinned, f"POSTGRES_MAJOR='{NEXT_MAJOR}'"), encoding="utf-8")
+        pinned = f"POSTGRES_NEWEST_MAJOR='{POSTGRES_MAJOR}'"
+        library.write_text(
+            library.read_text(encoding="utf-8").replace(pinned, f"POSTGRES_NEWEST_MAJOR='{NEXT_MAJOR}'"),
+            encoding="utf-8",
+        )
+        return tools
+
+    def test_postgres_major_governs_the_resolved_major(self):
+        # A new newest major is what a build selects by default: the official image tag,
+        # the source tag and version checks and the PG_MAJOR build argument all follow it.
+        tools = self.add_next_major()
 
         result = self.invoke("build_local_image.sh", tools_dir=tools)
         self.assertNotEqual(result.returncode, 0)
@@ -328,8 +340,43 @@ class BuildInputTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("postgres_major=" + NEXT_MAJOR, result.stdout.splitlines())
 
+    def test_an_older_supported_major_keeps_building_after_a_new_one(self):
+        tools = self.add_next_major()
+        result = self.invoke("build_local_image.sh", tools_dir=tools, POSTGRES_MAJOR=POSTGRES_MAJOR)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(["docker", "pull", "--platform", "linux/amd64", "postgres:" + POSTGRES_MAJOR], self.calls())
+        build = next(call for call in self.calls() if call[:2] == ["docker", "build"])
+        self.assertIn("PG_MAJOR=" + POSTGRES_MAJOR, build)
+
+    def supported_majors(self, tools_dir=REPO_ROOT / "tools"):
+        return subprocess.run(
+            ["/bin/bash", "-c", 'source "$1"; supported_postgres_majors', "-", str(tools_dir / "lib" / "build_inputs.sh")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_supported_majors_range_from_the_oldest_to_the_newest(self):
+        result = self.supported_majors(self.add_next_major())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.split(), [POSTGRES_MAJOR, NEXT_MAJOR])
+
+    def test_an_inverted_major_range_is_rejected(self):
+        tools = self.root / "tools"
+        shutil.copytree(REPO_ROOT / "tools", tools)
+        library = tools / "lib" / "build_inputs.sh"
+        oldest = re.search(r"^POSTGRES_OLDEST_MAJOR='[0-9]+'$", library.read_text(encoding="utf-8"), re.MULTILINE)
+        library.write_text(
+            library.read_text(encoding="utf-8").replace(oldest.group(0), f"POSTGRES_OLDEST_MAJOR='{NEXT_MAJOR}'"),
+            encoding="utf-8",
+        )
+        self.assertIn("Invalid supported PostgreSQL majors", self.supported_majors(tools).stderr)
+        result = self.invoke("build_local_image.sh", tools_dir=tools)
+        self.assertNotEqual(result.returncode, 0)
+        self.assert_no_build()
+
     def test_dockerfile_has_no_postgres_major_default(self):
-        # Every build passes PG_MAJOR from POSTGRES_MAJOR; a default would be a second copy.
+        # Every build passes PG_MAJOR from the selected major; a default would be a second copy.
         dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
         self.assertRegex(dockerfile, r"(?m)^ARG PG_MAJOR$")
         self.assertNotRegex(dockerfile, r"(?m)^ARG PG_MAJOR=")

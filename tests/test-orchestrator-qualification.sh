@@ -9,14 +9,15 @@ set -euo pipefail
 # after it had already become `latest`. When that module changes, change this script with
 # it.
 #
-# The suite reads the version from the org.opencontainers.image.version label of `latest`
-# (`18.7-custom.3`; `18.7-local` for a local or pull-request candidate) and qualifies the
-# part before the first hyphen.
+# The suite selects an image by its version tag, reads the version from its
+# org.opencontainers.image.version label (`18.7-custom.3`; `18.7-local` for a local or
+# pull-request candidate) and qualifies the part before the first hyphen.
 
 IMAGE_REF="${IMAGE_REF:-pgsql-custom:local}"
-# The PostgreSQL major the suite's CloudNativePG profile qualifies. Another major is a
-# coordinated change with ragtime-rag-orch; see AGENTS.md "Version and upgrade policy".
-QUALIFIED_MAJOR="18"
+# The PostgreSQL majors the suite's CloudNativePG profile qualifies, separated by spaces.
+# Adding one is a coordinated change with ragtime-rag-orch, which must accept it first;
+# see AGENTS.md "Version and upgrade policy".
+QUALIFIED_MAJORS="18"
 # What the suite accepts as qualification output before it stops reading.
 OUTPUT_LIMIT=65536
 
@@ -31,8 +32,8 @@ fi
 
 label="$(docker image inspect "${IMAGE_REF}" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')"
 version="${label%%-*}"
-if [[ ! "${version}" =~ ^${QUALIFIED_MAJOR}\.[0-9]+$ ]]; then
-  fail "org.opencontainers.image.version is '${label}'; the suite qualifies PostgreSQL ${QUALIFIED_MAJOR}.x only."
+if [[ ! "${version}" =~ ^([0-9]+)\.[0-9]+$ ]] || [[ " ${QUALIFIED_MAJORS} " != *" ${BASH_REMATCH[1]} "* ]]; then
+  fail "org.opencontainers.image.version is '${label}'; the suite qualifies PostgreSQL majors ${QUALIFIED_MAJORS// /, } only."
 fi
 
 # The command is the suite's, verbatim; it expands inside the container, not here.

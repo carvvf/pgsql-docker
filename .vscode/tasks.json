@@ -53,7 +53,7 @@
       "label": "Lint: GitHub Actions",
       "hide": true,
       "type": "shell",
-      "command": "docker run --rm --entrypoint actionlint -v \"${workspaceFolder}:/repo:ro\" -w /repo rhysd/actionlint:1.7.7 -color .github/workflows/*.yml",
+      "command": "docker run --rm --entrypoint actionlint -v \"${workspaceFolder}:/repo:ro\" -w /repo rhysd/actionlint:1.7.12 -color .github/workflows/*.yml",
       "options": {
         "cwd": "${workspaceFolder}",
         "shell": {
