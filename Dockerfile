@@ -16,8 +16,9 @@ ARG ENTRYPOINT_SOURCE_COMMIT
 # only, as BuildKit requires a valid default for an ARG used in FROM;
 # tests/test_build_inputs.py keeps it equal to UBUNTU_SERIES.
 ARG UBUNTU_BASE_IMAGE=ubuntu:24.04
-# Passed by every build from POSTGRES_MAJOR in tools/lib/build_inputs.sh; it has no
-# default, so a build without it stops in the source stage.
+# Passed by every build as the supported major it selected (POSTGRES_MAJOR in
+# tools/lib/build_inputs.sh); it has no default, so a build without it stops in the
+# source stage.
 ARG PG_MAJOR
 # An Ubuntu release's "golang-go" apt package stays at the Go minor it shipped
 # with (Go 1.22 for 24.04), which in time carries a long list of fixed Go standard

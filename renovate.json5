@@ -21,7 +21,7 @@
   postUpdateOptions: ["gomodTidy"],
   customManagers: [
     {
-      // Annotated constants of tools/lib/build_inputs.sh: UBUNTU_SERIES, POSTGRES_MAJOR.
+      // Annotated constants of tools/lib/build_inputs.sh: UBUNTU_SERIES, POSTGRES_NEWEST_MAJOR.
       customType: "regex",
       managerFilePatterns: ["/^tools/lib/build_inputs\\.sh$/"],
       matchStrings: [
@@ -72,7 +72,7 @@
       dependencyDashboardApproval: true,
       groupName: "PostgreSQL major",
       prBodyNotes: [
-        "A PostgreSQL major is not compatible on disk with the previous one. Before merging, ship and test the pg_upgrade (or dump/restore) procedure for Ragtime's postgres_data volume, and make ragtime-rag-orch accept the new major.",
+        "This adds a PostgreSQL major: the previous majors keep their own tags and rebuilds. A major is not compatible on disk with the previous one, and ragtime-rag-orch upgrades its installations through its own major upgrade. Before merging, make ragtime-rag-orch accept the new major and add it to QUALIFIED_MAJORS in tests/test-orchestrator-qualification.sh in this pull request.",
       ],
     },
   ],

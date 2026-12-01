@@ -66,13 +66,21 @@ jobs:
           kept=0
           deleted=0
           candidates=0
+          # The newest custom rebuilds of every PostgreSQL major present in the registry,
+          # supported or not: an installation still on a major pulls its newest rebuild to
+          # upgrade from it, and again to roll a failed upgrade back.
           retained_version_ids="$(
             jq -r '
               [
                 .[]
-                | select((.metadata.container.tags // []) | any(test("-custom\\.[0-9]+$")))
-                | {id: .id, updated_at: (.updated_at // .created_at // "")}
+                | {
+                    id: .id,
+                    updated_at: (.updated_at // .created_at // ""),
+                    major: ([(.metadata.container.tags // [])[] | capture("^(?<major>[0-9]+)\\.[0-9]+-custom\\.[0-9]+$").major][0])
+                  }
+                | select(.major != null)
               ]
+              | group_by(.major)[]
               | sort_by(.updated_at)
               | reverse
               | .[0:env.RETAIN_CUSTOM_VERSIONS | tonumber][]
@@ -86,8 +94,9 @@ jobs:
             local version="$1" version_id updated_at
             version_id="$(jq -r '.id' <<<"${version}")"
             updated_at="$(jq -r '.updated_at // .created_at // ""' <<<"${version}")"
-            if jq -e '(.metadata.container.tags // []) | index("latest") != null' <<<"${version}" >/dev/null; then
-              echo contains-latest
+            # The mutable tag of each major (`18`) names its newest rebuild.
+            if jq -e '(.metadata.container.tags // []) | any(test("^[0-9]+$"))' <<<"${version}" >/dev/null; then
+              echo contains-major-tag
             elif grep -Fxq "${version_id}" <<<"${retained_version_ids}"; then
               echo rollback-retention
             elif grep -Fxq "$(jq -r '.name' <<<"${version}")" <<<"${referenced_digests}"; then
@@ -146,7 +155,7 @@ jobs:
           {
             echo '## GHCR retention result'
             echo "- Retention days: ${RETENTION_DAYS}"
-            echo "- Custom versions retained for rollback: ${RETAIN_CUSTOM_VERSIONS}"
+            echo "- Custom versions retained per PostgreSQL major: ${RETAIN_CUSTOM_VERSIONS}"
             echo "- Dry run: ${DRY_RUN}"
             echo "- Versions scanned: ${scanned}"
             echo "- Versions kept: ${kept}"

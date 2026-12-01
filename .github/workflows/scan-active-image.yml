@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       force_rebuild:
-        description: Build and publish a candidate even when no rebuild condition is present
+        description: Build and publish a candidate of every supported major even when no rebuild condition is present
         required: false
         default: 'false'
   # Called by rebuild-on-push.yml after every push to master.
@@ -16,8 +16,6 @@ on:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
-  TRIVY_DISABLE_TELEMETRY: 'true'
-  TRIVY_SKIP_VERSION_CHECK: 'true'
 
 permissions:
   contents: read
@@ -27,432 +25,46 @@ permissions:
 # push-triggered runs: a run that starts while another is in progress waits and
 # then sees what it published, so both cannot decide to rebuild the same commit.
 # GitHub keeps one pending run per group and a newer one replaces it. Each run
-# evaluates every rebuild signal at the commit that triggered it, which for
-# master runs is the master head at trigger time, so the replacing run covers
-# at least the commit of the run it replaced. The group must differ from
-# publish-custom.yml's, which this workflow calls, and the rebuild-on-push.yml
-# caller must not declare it, or GitHub reports a deadlock.
+# evaluates every rebuild signal of every supported major at the commit that
+# triggered it, which for master runs is the master head at trigger time, so the
+# replacing run covers at least the commit of the run it replaced. The group must
+# differ from publish-custom.yml's, which scan-major.yml calls, and the
+# rebuild-on-push.yml caller must not declare it, or GitHub reports a deadlock.
 concurrency:
   group: pgsql-image-scan-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
-  initial_scan:
+  majors:
     runs-on: ubuntu-latest
     outputs:
-      image_ref: ${{ steps.resolve.outputs.image_ref }}
-      upstream_ref: ${{ steps.resolve.outputs.upstream_ref }}
-      upstream_version: ${{ steps.resolve.outputs.upstream_version }}
-      upstream_digest: ${{ steps.resolve.outputs.upstream_digest }}
-      source_ref: ${{ steps.resolve.outputs.source_ref }}
-      source_revision: ${{ steps.resolve.outputs.source_revision }}
-      gosu_source_ref: ${{ steps.resolve.outputs.gosu_source_ref }}
-      gosu_source_revision: ${{ steps.resolve.outputs.gosu_source_revision }}
-      go_toolchain_version: ${{ steps.resolve.outputs.go_toolchain_version }}
-      go_toolchain_sha256: ${{ steps.resolve.outputs.go_toolchain_sha256 }}
-      entrypoint_source_commit: ${{ steps.resolve.outputs.entrypoint_source_commit }}
-      ubuntu_base_ref: ${{ steps.resolve.outputs.ubuntu_base_ref }}
-      ubuntu_base_digest: ${{ steps.resolve.outputs.ubuntu_base_digest }}
-      active_exists: ${{ steps.resolve.outputs.active_exists }}
-      source_changed: ${{ steps.resolve.outputs.source_changed }}
-      gosu_changed: ${{ steps.resolve.outputs.gosu_changed }}
-      go_toolchain_changed: ${{ steps.resolve.outputs.go_toolchain_changed }}
-      entrypoint_changed: ${{ steps.resolve.outputs.entrypoint_changed }}
-      ubuntu_base_changed: ${{ steps.resolve.outputs.ubuntu_base_changed }}
-      repository_changed: ${{ steps.resolve.outputs.repository_changed }}
-      packages_changed: ${{ steps.resolve.outputs.packages_changed }}
-      has_findings: ${{ steps.summary.outputs.has_findings }}
-      needs_rebuild: ${{ steps.summary.outputs.needs_rebuild }}
-
+      list: ${{ steps.majors.outputs.list }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Check shared build input resolution
-        run: python3 -m unittest discover -s tests -p test_build_inputs.py
-
-      - name: Check the package index retry helper
-        run: python3 -m unittest discover -s tests -p test_retry.py
-
-      - name: Check the gosu module checksums
-        run: python3 -m unittest discover -s tests -p test_gosu_modules.py
-
-      - name: Check the pending package upgrade check
-        run: python3 -m unittest discover -s tests -p test_package_upgrades.py
-
-      - name: Log in to GHCR
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-
-      # Pulling the official image tag of POSTGRES_MAJOR (not "postgres:latest")
-      # structurally prevents this daily job from ever resolving the next major
-      # on its own; see AGENTS.md "Version and upgrade policy".
-      - name: Resolve source and active image targets
-        id: resolve
+      - name: List the supported PostgreSQL majors
+        id: majors
         run: |
           set -euo pipefail
-
           source tools/lib/build_inputs.sh
-          source tools/lib/package_upgrades.sh
-          resolve_build_inputs
+          list="$(supported_postgres_majors | jq -R . | jq -sc .)"
+          echo "list=${list}" >> "${GITHUB_OUTPUT}"
+          echo "- Supported PostgreSQL majors: $(jq -r 'join(", ")' <<<"${list}")" >> "${GITHUB_STEP_SUMMARY}"
 
-          owner_lc="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
-          package_name="$(printf '%s' "${GITHUB_REPOSITORY#*/}" | tr '[:upper:]' '[:lower:]')"
-          image_ref="ghcr.io/${owner_lc}/${package_name}:latest"
-          active_exists=false
-          source_changed=true
-          gosu_changed=true
-          go_toolchain_changed=true
-          entrypoint_changed=true
-          ubuntu_base_changed=true
-          repository_changed=true
-          packages_changed=false
-          package_upgrades=''
-
-          if docker pull "${image_ref}"; then
-            active_exists=true
-            active_source_revision="$(docker image inspect "${image_ref}" --format '{{index .Config.Labels "io.github.carvvf.pgsql-docker.postgres.source.revision"}}')"
-            active_gosu_revision="$(docker image inspect "${image_ref}" --format '{{index .Config.Labels "io.github.carvvf.pgsql-docker.gosu.source.revision"}}')"
-            active_go_toolchain_version="$(docker image inspect "${image_ref}" --format '{{index .Config.Labels "io.github.carvvf.pgsql-docker.gosu.go.version"}}')"
-            active_entrypoint_commit="$(docker image inspect "${image_ref}" --format '{{index .Config.Labels "io.github.carvvf.pgsql-docker.entrypoint.source.commit"}}')"
-            active_ubuntu_base_digest="$(docker image inspect "${image_ref}" --format '{{index .Config.Labels "io.github.carvvf.pgsql-docker.runtime.base.digest"}}')"
-            if [ "${active_source_revision}" = "${source_revision}" ]; then
-              source_changed=false
-            fi
-            if [ "${active_gosu_revision}" = "${gosu_source_revision}" ]; then
-              gosu_changed=false
-            fi
-            # A new Go patch release usually carries standard-library security
-            # fixes compiled into gosu, so it is rebuilt without waiting for a
-            # scanner finding.
-            if [ "${active_go_toolchain_version}" = "${go_toolchain_version}" ]; then
-              go_toolchain_changed=false
-            fi
-            if [ "${active_entrypoint_commit}" = "${entrypoint_source_commit}" ]; then
-              entrypoint_changed=false
-            fi
-            if [ "${active_ubuntu_base_digest}" = "${ubuntu_base_digest}" ]; then
-              ubuntu_base_changed=false
-            fi
-            # Commit of this repository the active image was built from. The image is
-            # rebuilt, even with unchanged upstream inputs, when a file the build can read
-            # differs between that commit and this one: the Dockerfile, scripts, tests or
-            # workflows. A commit that changes only documentation or the Renovate
-            # configuration leaves the image current. A missing label (an image published
-            # before it existed) or an unreachable commit rebuilds.
-            active_repository_revision="$(docker image inspect "${image_ref}" --format '{{index .Config.Labels "io.github.carvvf.pgsql-docker.repository.revision"}}')"
-            if ! bash tools/image_inputs_changed.sh "${active_repository_revision}"; then
-              repository_changed=false
-            fi
-            # The runtime stage upgrades the Ubuntu packages on every build, but a
-            # package update without a HIGH/CRITICAL finding would otherwise wait
-            # for the next unrelated rebuild. Fails when apt cannot run.
-            package_upgrades="$(pending_package_upgrades "${image_ref}" | describe_package_upgrades)"
-            if [ -n "${package_upgrades}" ]; then
-              packages_changed=true
-            fi
-          else
-            echo "Active image is unavailable: ${image_ref}" >&2
-            echo 'Treating this as a bootstrap publication; preflight will fail if GHCR is inaccessible.' >&2
-          fi
-
-          {
-            echo "image_ref=${image_ref}"
-            echo "upstream_ref=${upstream_ref}"
-            echo "upstream_version=${upstream_version}"
-            echo "upstream_digest=${upstream_digest}"
-            echo "source_ref=${source_ref}"
-            echo "source_revision=${source_revision}"
-            echo "gosu_source_ref=${gosu_source_ref}"
-            echo "gosu_source_revision=${gosu_source_revision}"
-            echo "go_toolchain_version=${go_toolchain_version}"
-            echo "go_toolchain_sha256=${go_toolchain_sha256}"
-            echo "entrypoint_source_commit=${entrypoint_source_commit}"
-            echo "ubuntu_base_ref=${ubuntu_base_ref}"
-            echo "ubuntu_base_digest=${ubuntu_base_digest}"
-            echo "active_exists=${active_exists}"
-            echo "source_changed=${source_changed}"
-            echo "gosu_changed=${gosu_changed}"
-            echo "go_toolchain_changed=${go_toolchain_changed}"
-            echo "entrypoint_changed=${entrypoint_changed}"
-            echo "ubuntu_base_changed=${ubuntu_base_changed}"
-            echo "repository_changed=${repository_changed}"
-            echo "packages_changed=${packages_changed}"
-            echo "package_upgrades=${package_upgrades}"
-          } >> "${GITHUB_OUTPUT}"
-
-          {
-            echo '## Daily scan targets'
-            echo "- Active image: ${image_ref}"
-            echo "- Active image available: ${active_exists}"
-            echo "- Official PostgreSQL release signal: ${upstream_ref}"
-            echo "- PostgreSQL source: ${source_ref}@${source_revision} (changed: ${source_changed})"
-            echo "- gosu source: ${gosu_source_ref}@${gosu_source_revision} (changed: ${gosu_changed})"
-            echo "- gosu Go toolchain: ${go_toolchain_version} (changed: ${go_toolchain_changed})"
-            echo "- Entrypoint source: docker-library/postgres@${entrypoint_source_commit} (changed: ${entrypoint_changed})"
-            echo "- Ubuntu runtime base: ${ubuntu_base_ref} (changed: ${ubuntu_base_changed})"
-            echo "- Packaging repository: ${GITHUB_SHA} (changed: ${repository_changed})"
-            echo "- ${package_upgrades:-Ubuntu package upgrades: none}"
-          } >> "${GITHUB_STEP_SUMMARY}"
-
-      - name: Decide rebuild from build inputs
-        id: input_decision
-        env:
-          ACTIVE_EXISTS: ${{ steps.resolve.outputs.active_exists }}
-          SOURCE_CHANGED: ${{ steps.resolve.outputs.source_changed }}
-          GOSU_CHANGED: ${{ steps.resolve.outputs.gosu_changed }}
-          GO_TOOLCHAIN_CHANGED: ${{ steps.resolve.outputs.go_toolchain_changed }}
-          ENTRYPOINT_CHANGED: ${{ steps.resolve.outputs.entrypoint_changed }}
-          UBUNTU_BASE_CHANGED: ${{ steps.resolve.outputs.ubuntu_base_changed }}
-          REPOSITORY_CHANGED: ${{ steps.resolve.outputs.repository_changed }}
-          PACKAGES_CHANGED: ${{ steps.resolve.outputs.packages_changed }}
-          PACKAGE_UPGRADES: ${{ steps.resolve.outputs.package_upgrades }}
-          FORCE_REBUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.force_rebuild == 'true' }}
-        run: |
-          set -euo pipefail
-
-          # Each of these signals requires a rebuild whatever the active image's
-          # findings are, so the active image is scanned only when none is
-          # present. The candidate and the republished latest tag are scanned in
-          # every rebuild.
-          reasons=()
-          if [ "${ACTIVE_EXISTS}" != 'true' ]; then
-            reasons+=('GHCR image bootstrap')
-          fi
-          if [ "${SOURCE_CHANGED}" = 'true' ]; then
-            reasons+=('PostgreSQL source revision changed')
-          fi
-          if [ "${GOSU_CHANGED}" = 'true' ]; then
-            reasons+=('gosu source revision changed')
-          fi
-          if [ "${GO_TOOLCHAIN_CHANGED}" = 'true' ]; then
-            reasons+=('gosu Go toolchain version changed')
-          fi
-          if [ "${ENTRYPOINT_CHANGED}" = 'true' ]; then
-            reasons+=('entrypoint source commit changed')
-          fi
-          if [ "${UBUNTU_BASE_CHANGED}" = 'true' ]; then
-            reasons+=('Ubuntu runtime-base digest changed')
-          fi
-          if [ "${REPOSITORY_CHANGED}" = 'true' ]; then
-            reasons+=('packaging repository commit changed')
-          fi
-          if [ "${PACKAGES_CHANGED}" = 'true' ]; then
-            reasons+=("${PACKAGE_UPGRADES}")
-          fi
-          if [ "${FORCE_REBUILD}" = 'true' ]; then
-            reasons+=('manual force_rebuild input')
-          fi
-
-          required=false
-          reason_text=''
-          if [ "${#reasons[@]}" -gt 0 ]; then
-            required=true
-            reason_text="$(IFS='; '; echo "${reasons[*]}")"
-          fi
-
-          {
-            echo "required=${required}"
-            echo "reasons=${reason_text}"
-          } >> "${GITHUB_OUTPUT}"
-
-      - name: Resolve Trivy patch release
-        id: trivy
-        if: steps.input_decision.outputs.required == 'false'
-        run: |
-          set -euo pipefail
-          version="$(bash scripts/trivy/resolve-version.sh)"
-          echo "version=${version}" >> "${GITHUB_OUTPUT}"
-          echo "- Trivy: ${version}" >> "${GITHUB_STEP_SUMMARY}"
-
-      # The scanner runs from the aquasec/trivy image of the resolved release.
-      # trivy-action installs its binary through get.trivy.dev, so a failure of
-      # that host stopped the scan before it started.
-      - name: Scan active image with Trivy
-        if: steps.input_decision.outputs.required == 'false'
-        env:
-          IMAGE_REF: ${{ steps.resolve.outputs.image_ref }}
-          TRIVY_IMAGE: aquasec/trivy:${{ steps.trivy.outputs.version }}
-          TRIVY_CACHE_DIR: /tmp/trivy-cache
-          TRIVY_USERNAME: ${{ github.actor }}
-          TRIVY_PASSWORD: ${{ github.token }}
-        run: |
-          set -euo pipefail
-
-          mkdir -p "${TRIVY_CACHE_DIR}"
-          docker pull "${TRIVY_IMAGE}"
-
-          docker run --rm \
-            -e TRIVY_DISABLE_TELEMETRY=true \
-            -e TRIVY_SKIP_VERSION_CHECK=true \
-            -e TRIVY_USERNAME \
-            -e TRIVY_PASSWORD \
-            -v "${TRIVY_CACHE_DIR}:/root/.cache/trivy" \
-            "${TRIVY_IMAGE}" \
-            image \
-            --image-src remote \
-            --format json \
-            --scanners vuln \
-            --db-repository ghcr.io/aquasecurity/trivy-db:2 \
-            --db-repository mirror.gcr.io/aquasec/trivy-db:2 \
-            --severity HIGH,CRITICAL \
-            --pkg-types os,library \
-            --timeout 40m \
-            "${IMAGE_REF}" \
-            > trivy-report-initial.json
-
-          python3 scripts/trivy/report_policy.py trivy-report-initial.json --observe --context "Active image"
-
-      - name: Summarize rebuild decision
-        id: summary
-        env:
-          INPUT_REBUILD_REQUIRED: ${{ steps.input_decision.outputs.required }}
-          INPUT_REASONS: ${{ steps.input_decision.outputs.reasons }}
-        run: |
-          set -euo pipefail
-
-          has_findings=false
-          needs_rebuild="${INPUT_REBUILD_REQUIRED}"
-          reason_text="${INPUT_REASONS:-none}"
-          critical_text='not scanned (rebuild already required)'
-          high_text="${critical_text}"
-
-          if [ "${INPUT_REBUILD_REQUIRED}" != 'true' ]; then
-            if [ ! -f trivy-report-initial.json ]; then
-              echo 'Trivy report for the active image was not generated.' >&2
-              exit 1
-            fi
-            critical_count="$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL")] | length' trivy-report-initial.json)"
-            high_count="$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "HIGH")] | length' trivy-report-initial.json)"
-            critical_text="${critical_count}"
-            high_text="${high_count}"
-            if [ "${critical_count}" -gt 0 ] || [ "${high_count}" -gt 0 ]; then
-              has_findings=true
-              needs_rebuild=true
-              reason_text='HIGH/CRITICAL findings in active image'
-            fi
-          fi
-
-          {
-            echo "has_findings=${has_findings}"
-            echo "needs_rebuild=${needs_rebuild}"
-          } >> "${GITHUB_OUTPUT}"
-
-          {
-            echo '## Initial Trivy result'
-            echo "- CRITICAL: ${critical_text}"
-            echo "- HIGH: ${high_text}"
-            echo "- Rebuild required: ${needs_rebuild}"
-            echo "- Reason: ${reason_text}"
-          } >> "${GITHUB_STEP_SUMMARY}"
-
-      - name: Upload initial Trivy report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: trivy-initial-${{ github.run_id }}-${{ github.run_attempt }}
-          path: trivy-report-initial.json
-          if-no-files-found: ignore
-          retention-days: 14
-
-  build_and_publish:
-    if: needs.initial_scan.outputs.needs_rebuild == 'true'
-    needs: initial_scan
-    uses: ./.github/workflows/publish-custom.yml
+  # One row per major: a failure of one major does not stop the others.
+  scan:
+    needs: majors
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres_major: ${{ fromJSON(needs.majors.outputs.list) }}
+    uses: ./.github/workflows/scan-major.yml
     with:
-      postgres_upstream_ref: ${{ needs.initial_scan.outputs.upstream_ref }}
-      postgres_upstream_version: ${{ needs.initial_scan.outputs.upstream_version }}
-      postgres_upstream_digest: ${{ needs.initial_scan.outputs.upstream_digest }}
-      postgres_source_ref: ${{ needs.initial_scan.outputs.source_ref }}
-      postgres_source_revision: ${{ needs.initial_scan.outputs.source_revision }}
-      gosu_source_ref: ${{ needs.initial_scan.outputs.gosu_source_ref }}
-      gosu_source_revision: ${{ needs.initial_scan.outputs.gosu_source_revision }}
-      go_toolchain_version: ${{ needs.initial_scan.outputs.go_toolchain_version }}
-      go_toolchain_sha256: ${{ needs.initial_scan.outputs.go_toolchain_sha256 }}
-      entrypoint_source_commit: ${{ needs.initial_scan.outputs.entrypoint_source_commit }}
-      ubuntu_base_ref: ${{ needs.initial_scan.outputs.ubuntu_base_ref }}
-      ubuntu_base_digest: ${{ needs.initial_scan.outputs.ubuntu_base_digest }}
+      postgres_major: ${{ matrix.postgres_major }}
+      force_rebuild: ${{ github.event_name == 'workflow_dispatch' && inputs.force_rebuild || 'false' }}
     permissions:
       contents: read
       packages: write
       id-token: write
     secrets: inherit
-
-  final_scan:
-    needs:
-      - initial_scan
-      - build_and_publish
-    if: needs.initial_scan.outputs.needs_rebuild == 'true' && needs.build_and_publish.result == 'success'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: read
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Log in to GHCR
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-
-      - name: Resolve Trivy patch release
-        id: trivy
-        run: |
-          set -euo pipefail
-          version="$(bash scripts/trivy/resolve-version.sh)"
-          echo "version=${version}" >> "${GITHUB_OUTPUT}"
-          echo "- Trivy: ${version}" >> "${GITHUB_STEP_SUMMARY}"
-
-      # Scan mutable latest after publication to verify the published image.
-      - name: Scan rebuilt active image with Trivy
-        env:
-          IMAGE_REF: ${{ needs.initial_scan.outputs.image_ref }}
-          TRIVY_IMAGE: aquasec/trivy:${{ steps.trivy.outputs.version }}
-          TRIVY_CACHE_DIR: /tmp/trivy-cache
-          TRIVY_USERNAME: ${{ github.actor }}
-          TRIVY_PASSWORD: ${{ github.token }}
-        run: |
-          set -euo pipefail
-
-          mkdir -p "${TRIVY_CACHE_DIR}"
-          docker pull "${TRIVY_IMAGE}"
-
-          docker run --rm \
-            -e TRIVY_DISABLE_TELEMETRY=true \
-            -e TRIVY_SKIP_VERSION_CHECK=true \
-            -e TRIVY_USERNAME \
-            -e TRIVY_PASSWORD \
-            -v "${TRIVY_CACHE_DIR}:/root/.cache/trivy" \
-            "${TRIVY_IMAGE}" \
-            image \
-            --image-src remote \
-            --format json \
-            --scanners vuln \
-            --db-repository ghcr.io/aquasecurity/trivy-db:2 \
-            --db-repository mirror.gcr.io/aquasec/trivy-db:2 \
-            --severity HIGH,CRITICAL \
-            --pkg-types os,library \
-            --timeout 40m \
-            "${IMAGE_REF}" \
-            > trivy-report-final.json
-
-      - name: Evaluate final vulnerability publication policy
-        run: |
-          set -euo pipefail
-          python3 scripts/trivy/report_policy.py trivy-report-final.json --context "Published image"
-
-      - name: Upload final Trivy report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: trivy-final-${{ github.run_id }}-${{ github.run_attempt }}
-          path: trivy-report-final.json
-          if-no-files-found: ignore
-          retention-days: 14

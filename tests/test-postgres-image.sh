@@ -106,9 +106,13 @@ if ! docker image inspect "${IMAGE_REF}" >/dev/null 2>&1; then
 fi
 
 EXPECTED_VERSION="$(docker image inspect "${IMAGE_REF}" --format '{{index .Config.Labels "io.github.carvvf.pgsql-docker.postgres.upstream.version"}}')"
-EXPECTED_MAJOR="$(sed -n "s/^POSTGRES_MAJOR='\([0-9]*\)'$/\1/p" "$(dirname "${BASH_SOURCE[0]}")/../tools/lib/build_inputs.sh")"
-if [ -z "${EXPECTED_MAJOR}" ] || [[ ! "${EXPECTED_VERSION}" =~ ^${EXPECTED_MAJOR}\.[0-9]+$ ]]; then
-  echo "The image must record its verified PostgreSQL major ${EXPECTED_MAJOR} version. Rebuild it with tools/build_local_image.sh." >&2
+EXPECTED_MAJOR="$(docker image inspect "${IMAGE_REF}" --format '{{index .Config.Labels "io.github.carvvf.pgsql-docker.postgres.major"}}')"
+# shellcheck source=tools/lib/build_inputs.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../tools/lib/build_inputs.sh"
+SUPPORTED_MAJORS="$(supported_postgres_majors)"
+if [ -z "${EXPECTED_MAJOR}" ] || ! grep -Fxq -- "${EXPECTED_MAJOR}" <<<"${SUPPORTED_MAJORS}" \
+  || [[ ! "${EXPECTED_VERSION}" =~ ^${EXPECTED_MAJOR}\.[0-9]+$ ]]; then
+  echo "The image must record a verified version of a supported PostgreSQL major, not '${EXPECTED_VERSION}' of major '${EXPECTED_MAJOR}'. Rebuild it with tools/build_local_image.sh." >&2
   exit 1
 fi
 
