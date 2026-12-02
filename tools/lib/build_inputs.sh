@@ -57,7 +57,7 @@ GO_RELEASES_URL='https://go.dev/dl/?mode=json&include=all'
 # is a deliberate edit.
 POSTGRES_OLDEST_MAJOR='18'
 # renovate: datasource=docker depName=postgres
-POSTGRES_NEWEST_MAJOR='18'
+POSTGRES_NEWEST_MAJOR='19'
 
 # Ubuntu release of the runtime base. Every resolved reference, check and label
 # derives from it; the Dockerfile default for direct builds mirrors it under test.

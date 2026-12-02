@@ -4,10 +4,10 @@ set -euo pipefail
 # Runs the native PostgreSQL qualification that ragtime-rag-orch performs before it deploys
 # a store image (NativeImageQualification in
 # ../ragtime-rag-orch/src/ragtime_rag_orch/native_image_qualification.py), with the same
-# container restrictions, the same command and the same version rule. An image the suite
-# would refuse then fails this repository's CI instead of an operator's setup or update,
-# after it had already become `latest`. When that module changes, change this script with
-# it.
+# container restrictions, the same command and the same version rule: the accepted majors
+# of ../ragtime-rag-orch/src/ragtime_rag_orch/postgresql_majors.py. An image the suite would
+# refuse then fails this repository's CI instead of an operator's setup or update, after it
+# had already been published. When either module changes, change this script with it.
 #
 # The suite selects an image by its version tag, reads the version from its
 # org.opencontainers.image.version label (`18.7-custom.3`; `18.7-local` for a local or
@@ -17,7 +17,7 @@ IMAGE_REF="${IMAGE_REF:-pgsql-custom:local}"
 # The PostgreSQL majors the suite's CloudNativePG profile qualifies, separated by spaces.
 # Adding one is a coordinated change with ragtime-rag-orch, which must accept it first;
 # see AGENTS.md "Version and upgrade policy".
-QUALIFIED_MAJORS="18"
+QUALIFIED_MAJORS="18 19"
 # What the suite accepts as qualification output before it stops reading.
 OUTPUT_LIMIT=65536
 
