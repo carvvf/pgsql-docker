@@ -24,6 +24,12 @@ POSTGRES_MAJOR = re.search(
     re.MULTILINE,
 ).group(1)
 NEXT_MAJOR = str(int(POSTGRES_MAJOR) + 1)
+# The oldest supported major, which a new newest major does not move.
+OLDEST_MAJOR = re.search(
+    r"^POSTGRES_OLDEST_MAJOR='([0-9]+)'$",
+    (REPO_ROOT / "tools" / "lib" / "build_inputs.sh").read_text(encoding="utf-8"),
+    re.MULTILINE,
+).group(1)
 POSTGRES_DIGEST = "sha256:" + "a" * 64
 UBUNTU_DIGEST = "sha256:" + "b" * 64
 SOURCE_COMMIT = "c" * 40
@@ -359,7 +365,8 @@ class BuildInputTests(unittest.TestCase):
     def test_supported_majors_range_from_the_oldest_to_the_newest(self):
         result = self.supported_majors(self.add_next_major())
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.split(), [POSTGRES_MAJOR, NEXT_MAJOR])
+        expected = [str(major) for major in range(int(OLDEST_MAJOR), int(NEXT_MAJOR) + 1)]
+        self.assertEqual(result.stdout.split(), expected)
 
     def test_an_inverted_major_range_is_rejected(self):
         tools = self.root / "tools"
