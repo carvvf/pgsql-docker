@@ -461,14 +461,17 @@ jobs:
         run: |
           set -euo pipefail
           image="${RELEASE_IMAGE}"
-          docker buildx imagetools inspect "${image}"
+          # The image is already published: a GHCR failure while reading it back (EOF, 5xx)
+          # is retried through build/retry.sh rather than failing the run after publication.
+          # The platform check itself is not retried.
+          sh build/retry.sh docker buildx imagetools inspect "${image}"
+          raw_index="$(sh build/retry.sh docker buildx imagetools inspect --raw "${image}")"
           # Excludes non-platform entries such as the provenance/SBOM
           # attestation manifest that buildx attaches to the index.
-          docker buildx imagetools inspect --raw "${image}" \
-            | jq -e '
-                [.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")]
-                | length == 1
-              ' >/dev/null
+          jq -e '
+              [.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")]
+              | length == 1
+            ' >/dev/null <<<"${raw_index}"
 
       - name: Remove candidate archive
         if: always()
