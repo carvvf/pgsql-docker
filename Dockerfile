@@ -15,7 +15,7 @@ ARG ENTRYPOINT_SOURCE_COMMIT
 # UBUNTU_SERIES in tools/lib/build_inputs.sh. This default serves direct builds
 # only, as BuildKit requires a valid default for an ARG used in FROM;
 # tests/test_build_inputs.py keeps it equal to UBUNTU_SERIES.
-ARG UBUNTU_BASE_IMAGE=ubuntu:24.04
+ARG UBUNTU_BASE_IMAGE=ubuntu:26.04
 # Passed by every build as the supported major it selected (POSTGRES_MAJOR in
 # tools/lib/build_inputs.sh); it has no default, so a build without it stops in the
 # source stage.

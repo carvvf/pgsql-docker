@@ -64,7 +64,7 @@ POSTGRES_NEWEST_MAJOR='19'
 # A new LTS release is a reviewed change, with its tests and migration notes: Renovate
 # lists it on the Dependency Dashboard and opens its pull request only once approved.
 # renovate: datasource=docker depName=ubuntu versioning=ubuntu
-UBUNTU_SERIES='24.04'
+UBUNTU_SERIES='26.04'
 
 resolve_go_toolchain() {
   local requested_version="${GO_TOOLCHAIN_VERSION:-}"
