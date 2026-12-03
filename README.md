@@ -142,7 +142,7 @@ resolver as GitHub Actions. `POSTGRES_MAJOR` selects the major and defaults to t
 newest:
 
 ```bash
-POSTGRES_MAJOR=18 bash tools/build_local_image.sh
+POSTGRES_MAJOR=19 bash tools/build_local_image.sh
 ```
 
 The VS Code `Docker: build local image` task invokes this entrypoint. It pulls

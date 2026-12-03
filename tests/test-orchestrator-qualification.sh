@@ -10,14 +10,14 @@ set -euo pipefail
 # had already been published. When either module changes, change this script with it.
 #
 # The suite selects an image by its version tag, reads the version from its
-# org.opencontainers.image.version label (`18.7-custom.3`; `18.7-local` for a local or
+# org.opencontainers.image.version label (`19.0-custom.3`; `19.0-local` for a local or
 # pull-request candidate) and qualifies the part before the first hyphen.
 
 IMAGE_REF="${IMAGE_REF:-pgsql-custom:local}"
 # The PostgreSQL majors the suite's CloudNativePG profile qualifies, separated by spaces.
 # Adding one is a coordinated change with ragtime-rag-orch, which must accept it first;
 # see AGENTS.md "Version and upgrade policy".
-QUALIFIED_MAJORS="18 19"
+QUALIFIED_MAJORS="19"
 # What the suite accepts as qualification output before it stops reading.
 OUTPUT_LIMIT=65536
 

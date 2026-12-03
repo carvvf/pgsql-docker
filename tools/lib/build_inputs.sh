@@ -55,7 +55,7 @@ GO_RELEASES_URL='https://go.dev/dl/?mode=json&include=all'
 # the Dependency Dashboard and opened only once approved, adds that major while the
 # previous ones keep receiving their minor releases. Raising the oldest drops a major and
 # is a deliberate edit.
-POSTGRES_OLDEST_MAJOR='18'
+POSTGRES_OLDEST_MAJOR='19'
 # renovate: datasource=docker depName=postgres
 POSTGRES_NEWEST_MAJOR='19'
 

@@ -136,8 +136,9 @@ empty data directory and silently initializes a new, empty database.
   `QUALIFIED_MAJORS` in `tests/test-orchestrator-qualification.sh` in the same
   pull request. `ragtime-rag-orch` moves its installations to it through its own
   major upgrade.
-- Dropping a major at its end of life is an explicit raise of
-  `POSTGRES_OLDEST_MAJOR`. Retention still keeps the newest rebuilds of every
+- Dropping a major, at its end of life or once `ragtime-rag-orch` no longer
+  accepts it, is an explicit raise of `POSTGRES_OLDEST_MAJOR` and its removal
+  from `QUALIFIED_MAJORS`. Retention still keeps the newest rebuilds of every
   major present in the registry, which an installation still on it needs to
   upgrade from it.
 - Build every major on the one Ubuntu release of `UBUNTU_SERIES`: a
@@ -325,7 +326,7 @@ never be performed with a routine `pull`/`up -d`: it requires `pg_upgrade` (or
 dump/restore) against `postgres_data` before the new image can start
 correctly. State this distinction whenever recommending an update.
 
-For development, the major tag (`18`) is acceptable: it never crosses a major.
+For development, the major tag (`19`) is acceptable: it never crosses a major.
 For controlled production rollouts,
 prefer an explicit immutable `-custom.N` tag so rollback and provenance are
 unambiguous.
