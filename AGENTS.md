@@ -221,7 +221,9 @@ The expected checks are:
 2. Scan the active GHCR image of each major (its `<major>` tag) and retain the
    report, unless a build-input signal in item 3 (or a manual request) already
    requires a rebuild; the candidate and the republished major tag are scanned
-   anyway.
+   anyway. Only the registry's answer that the major tag does not exist is a
+   bootstrap; an active image that cannot be read (GHCR unavailable) fails the
+   run after retries instead of starting a rebuild.
 3. Build a custom candidate when the PostgreSQL source revision, Ubuntu runtime
    digest, or gosu Go toolchain version has changed, the active image lacks an
    Ubuntu package upgrade the build would install (simulated with `apt-get -s

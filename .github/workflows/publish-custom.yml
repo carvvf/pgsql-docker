@@ -425,6 +425,14 @@ jobs:
           # The Docker scan archive was converted from this OCI build result.
           # Promote the OCI archive only after it has passed Trivy and the
           # integration test; never rebuild here.
+          #
+          # GHCR can be unavailable for minutes (503, EOF, connections closed during an
+          # upload; 2026-12-02), far longer than the few seconds skopeo's --retry-times
+          # covers, and skopeo login does not retry at all. The login and both copies
+          # therefore run through build/retry.sh, with pauses of 60, 120, 180 and 240
+          # seconds. Repeating a copy is safe: it pushes the same manifest again and skips
+          # the blobs the registry already holds. The login reads the token on standard
+          # input, which can be read only once, so it is kept for the attempts.
           docker pull quay.io/skopeo/stable:v1.22.3
           printf '%s' "${REGISTRY_PASSWORD}" | docker run --rm -i \
             -e REGISTRY \
@@ -434,14 +442,18 @@ jobs:
             -e RELEASE_IMAGE \
             -e MAJOR_IMAGE \
             -e REGISTRY_AUTH_FILE=/tmp/auth.json \
+            -e RETRY_DELAY=60 \
             -v "${OCI_ARCHIVE}:/image.oci.tar:ro" \
+            -v "${GITHUB_WORKSPACE}/build/retry.sh:/mnt/retry.sh:ro" \
             --entrypoint /bin/sh \
             quay.io/skopeo/stable:v1.22.3 \
             -euc '
-              skopeo login --username "${REGISTRY_USERNAME}" --password-stdin "${REGISTRY}"
-              skopeo copy --all --retry-times 3 \
+              REGISTRY_PASSWORD="$(cat)"
+              export REGISTRY_PASSWORD
+              sh /mnt/retry.sh sh -c "printf %s \"\${REGISTRY_PASSWORD}\" | skopeo login --username \"\${REGISTRY_USERNAME}\" --password-stdin \"\${REGISTRY}\""
+              sh /mnt/retry.sh skopeo copy --all --retry-times 3 \
                 "oci-archive:/image.oci.tar:${OCI_ARCHIVE_TAG}" "docker://${RELEASE_IMAGE}"
-              skopeo copy --all --retry-times 3 \
+              sh /mnt/retry.sh skopeo copy --all --retry-times 3 \
                 "docker://${RELEASE_IMAGE}" "docker://${MAJOR_IMAGE}"
             '
 

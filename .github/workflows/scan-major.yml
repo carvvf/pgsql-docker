@@ -66,6 +66,9 @@ jobs:
       - name: Check the pending package upgrade check
         run: python3 -m unittest discover -s tests -p test_package_upgrades.py
 
+      - name: Check the active image pull
+        run: python3 -m unittest discover -s tests -p test_pull_active_image.py
+
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -100,8 +103,25 @@ jobs:
           packages_changed=false
           package_upgrades=''
 
-          if docker pull "${image_ref}"; then
-            active_exists=true
+          # Only the registry's answer that the major tag does not exist starts a bootstrap
+          # publication. Any other pull failure (GHCR unavailable: EOF, 5xx) is retried and,
+          # if it lasts, fails the run: taking it for a missing image would rebuild an image
+          # that exists (2026-12-02).
+          pull_status=0
+          bash tools/pull_active_image.sh "${image_ref}" || pull_status=$?
+          case "${pull_status}" in
+            0) active_exists=true ;;
+            2)
+              echo "Active image does not exist: ${image_ref}" >&2
+              echo 'Treating this as a bootstrap publication.' >&2
+              ;;
+            *)
+              echo "::error title=Active image unreadable::Cannot read ${image_ref} from GHCR; the run stops instead of treating it as missing. Run it again once GHCR is available."
+              exit 1
+              ;;
+          esac
+
+          if [ "${active_exists}" = true ]; then
             active_source_revision="$(docker image inspect "${image_ref}" --format '{{index .Config.Labels "io.github.carvvf.pgsql-docker.postgres.source.revision"}}')"
             active_gosu_revision="$(docker image inspect "${image_ref}" --format '{{index .Config.Labels "io.github.carvvf.pgsql-docker.gosu.source.revision"}}')"
             active_go_toolchain_version="$(docker image inspect "${image_ref}" --format '{{index .Config.Labels "io.github.carvvf.pgsql-docker.gosu.go.version"}}')"
@@ -142,9 +162,6 @@ jobs:
             if [ -n "${package_upgrades}" ]; then
               packages_changed=true
             fi
-          else
-            echo "Active image is unavailable: ${image_ref}" >&2
-            echo 'Treating this as a bootstrap publication; preflight will fail if GHCR is inaccessible.' >&2
           fi
 
           {

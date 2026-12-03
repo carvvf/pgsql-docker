@@ -369,6 +369,16 @@ downloads every package before it unpacks any, so a repeated upgrade or install 
 from a clean state and fetches only what is still missing. The Dockerfile mounts the script for the command only, so it is not
 part of the image.
 
+Registry retries: the daily scan pulls each major's active image through
+`tools/pull_active_image.sh`. Only the registry's answer that the major tag does not
+exist starts a bootstrap publication; any other pull failure (GHCR unavailable: EOF, 5xx
+answers) is retried up to five times with pauses of 30, 60, 90 and 120 seconds and then
+fails the run, rather than rebuilding an image that exists. The promotion runs `skopeo
+login` and both `skopeo copy` commands through `build/retry.sh` with pauses of 60, 120,
+180 and 240 seconds, on top of skopeo's own `--retry-times`, whose pauses last only
+seconds. A repeated copy pushes the same manifest again and skips the blobs already
+uploaded.
+
 Dependency updates: `renovate.yml` runs Renovate weekly (Monday night, Europe/Rome)
 and on demand as the `ragtime-renovate` GitHub App, whose client ID is the repository
 variable `RENOVATE_APP_CLIENT_ID` and private key the secret
