@@ -118,8 +118,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Check vulnerability report policy
-        run: python3 -m unittest scripts.trivy.test_report_policy
+      - name: Check vulnerability policy and catalog resolver
+        run: python3 -m unittest scripts.trivy.test_report_policy scripts.trivy.test_resolver
 
       - name: Check shared build input resolution
         run: python3 -m unittest discover -s tests -p test_build_inputs.py
