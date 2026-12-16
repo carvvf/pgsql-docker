@@ -245,6 +245,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 # libreadline8/zlib1g/libssl3 satisfy the shared libraries `postgres`/`psql`
 # link against (verified with ldd against the postgres-builder output); no
 # -dev packages are needed at runtime.
+# Ubuntu ships Pebble outside dpkg, so apt upgrades cannot patch its embedded Go runtime.
+# PostgreSQL starts through docker-entrypoint.sh and does not use Pebble.
 # hadolint ignore=DL3008
 RUN --mount=type=bind,source=build/retry.sh,target=/mnt/retry.sh \
     sh /mnt/retry.sh apt-get update --error-on=any \
@@ -255,7 +257,8 @@ RUN --mount=type=bind,source=build/retry.sh,target=/mnt/retry.sh \
       libssl3 \
       tzdata \
       zlib1g \
-    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* \
+    && rm -f /usr/bin/pebble
 
 COPY --from=postgres-builder /usr/local/pgsql /usr/local/pgsql
 COPY --from=gosu-builder /out/gosu /usr/local/bin/gosu
